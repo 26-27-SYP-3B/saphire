@@ -49,6 +49,14 @@ class AuthPage extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
+            // The same corner as every other page: the brand does not jump between routes.
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SaphireLogo(size: 44),
+              ),
+            ),
             Expanded(
               child: Center(
                 child: SingleChildScrollView(
@@ -64,8 +72,6 @@ class AuthPage extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SaphireLogo(size: 120),
-                            const SizedBox(height: 28),
                             Text(title, style: theme.textTheme.displaySmall),
                             const SizedBox(height: 28),
                             Form(

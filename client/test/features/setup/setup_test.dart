@@ -16,6 +16,7 @@ import 'package:saphire_client/features/setup/data/server_check.dart';
 import 'package:saphire_client/features/setup/presentation/setup_screen.dart';
 import 'package:saphire_client/features/setup/presentation/settings_screen.dart';
 import 'package:saphire_client/features/upload/data/upload_repository.dart';
+import 'package:saphire_client/shared/widgets/saphire_logo.dart';
 
 import '../../support/stub_adapter.dart';
 import '../../support/wiring.dart';
@@ -143,6 +144,11 @@ void main() {
     expect(find.byType(SetupScreen), findsOneWidget);
     expect(find.text('Willkommen bei Saphire'), findsOneWidget);
     expect(find.text('Gib die Adresse deines Saphire-Servers ein.'), findsOneWidget);
+
+    // The brand sits in the same corner as on every page behind the login.
+    final logo = find.byType(SaphireLogo);
+    expect(logo, findsOneWidget);
+    expect(tester.getRect(logo).topLeft, const Offset(16, 16));
   });
 
   // The choice the start asks for: the way without a server sits below the address field
