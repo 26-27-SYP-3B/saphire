@@ -6,6 +6,7 @@ import '../../../app/theme.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../shared/domain/track.dart';
+import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../library/data/library_repository.dart';
@@ -111,7 +112,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _play(Track track) => _control(() async {
     if (track.isLocal) {
-      await widget.player.playLocal(track.toLocalTrack());
+      final file = track.toLocalTrack();
+      _local.setQueue([file]);
+      await widget.player.playLocal(file);
       return;
     }
     widget.queue.fill(await widget.queues.fill(QueueSource.track(track.id)));
@@ -306,9 +309,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    track.artist.isEmpty
-                        ? (track.isLocal ? 'Lokal' : '–')
-                        : track.artist,
+                    displayMeta(track),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
