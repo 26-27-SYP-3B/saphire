@@ -1,122 +1,72 @@
+import 'package:audio_service/audio_service.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-void main() {
-  runApp(const MyApp());
-}
+import 'app/app.dart';
+import 'core/storage/session_store.dart';
+import 'core/storage/settings_store.dart';
+import 'features/auth/data/auth_repository.dart';
+import 'features/library/data/library_repository.dart';
+import 'features/library/data/local_library.dart';
+import 'features/playlists/data/cover_store.dart';
+import 'features/playlists/data/playlist_repository.dart';
+import 'features/player/data/just_audio_player.dart';
+import 'features/player/data/media_service.dart';
+import 'features/player/data/queue_repository.dart';
+import 'features/player/domain/player.dart';
+import 'features/player/domain/queue.dart';
+import 'features/upload/data/upload_repository.dart';
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+// One Dio and one session, because the upload uses the same token the login got.
+// One queue and one player for the same reason: the playlist page fills the queue and the
+// bar at the bottom shows and plays it, so both have to be looking at the same list.
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // A session from the last run means the app opens on the home screen instead
+  // of asking for the password again. A server the guided setup saved on the first run is
+  // the server of this run, and the settings also say whether the user chose to run
+  // without one; the local library is what that home screen then shows.
+  final session = await SessionStore.restore();
+  final settings = await SettingsStore.restore();
+  final localLibrary = await LocalLibrary.restore();
+  // The covers belong to this device, like the local library, so they are restored here.
+  final covers = await CoverStore.restore();
+  final dio = Dio();
 
-  // This widget is the root of your application.
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
-  }
-}
+  final queue = PlaybackQueue();
+  final player = JustAudioPlayer();
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+  final queuePlayer = QueuePlayer(queue: queue, player: player, session: session);
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
-
-  @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
-    return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+  // A phone builds the media notification, the lock-screen controls and the Bluetooth buttons from
+  // what a handler reports; that is the plugin's work, this app only supplies the handler over the
+  // same queue the bar uses. On a desktop or in a browser the plugin has no platform behind it, so
+  // this is started only where a media session exists — otherwise the app would not start.
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    await AudioService.init(
+      builder: () => MediaService(queuePlayer),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.saphire.media',
+        androidNotificationChannelName: 'saphire',
       ),
     );
   }
+
+  runApp(
+    SaphireApp(
+      repository: AuthRepository(dio, session),
+      uploads: UploadRepository(dio, session),
+      library: LibraryRepository(dio, session),
+      playlists: PlaylistRepository(dio, session),
+      queues: QueueRepository(dio, session),
+      queue: queue,
+      player: queuePlayer,
+      session: session,
+      settings: settings,
+      localLibrary: localLibrary,
+      covers: covers,
+      dio: dio,
+    ),
+  );
 }

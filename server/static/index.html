@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Saphire dev console</title>
+  <!-- Relative links, so the page works wherever main.go mounts it. -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <h1>saphire <span>dev console</span></h1>
+  <p class="session-state" id="session-state">
+    <span class="dot" id="session-dot"></span>
+    <span id="session-text">no session</span>
+  </p>
+</header>
+
+<main>
+  <div class="endpoints">
+
+    <section>
+      <h2><span class="method">POST</span> /api/register</h2>
+      <p class="rules">username 3–32 characters (a-z 0-9 . _ -), stored as lowercase · password 8–72 bytes, no control characters · body max 4 KiB · 5 requests per IP, one token every 12 s</p>
+      <form id="register-form">
+        <label for="register-username">username</label>
+        <input id="register-username" spellcheck="false" autocomplete="off">
+        <label for="register-password">password</label>
+        <input id="register-password" type="password" autocomplete="off">
+        <button type="submit">Register</button>
+      </form>
+    </section>
+
+    <section>
+      <h2><span class="method">POST</span> /api/login</h2>
+      <p class="rules">same field rules as register · 5 requests per IP, one token every 12 s · the answer never says which of the two was wrong</p>
+      <form id="login-form">
+        <label for="login-username">username</label>
+        <input id="login-username" spellcheck="false" autocomplete="off">
+        <label for="login-password">password</label>
+        <input id="login-password" type="password" autocomplete="off">
+        <button type="submit">Log in</button>
+      </form>
+    </section>
+
+    <section>
+      <h2><span class="method">GET</span> /api/session</h2>
+      <p class="rules">Authorization: Bearer &lt;token&gt; · 10 requests per IP, one token every 12 s</p>
+      <p class="token" id="token-line">no token stored</p>
+      <p class="expiry" id="token-expiry"></p>
+      <div class="actions">
+        <button type="button" id="check-session">Check session</button>
+        <button type="button" id="clear-session" class="secondary">Clear stored token</button>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="method">POST</span> /api/music/upload</h2>
+      <p class="rules">form field named <code>file</code> · audio only: mp3 wav m4a ogg opus flac aac · max 500 MiB · 3 requests per IP, one token every 30 s</p>
+      <form id="upload-form">
+        <label for="upload-file">file</label>
+        <input id="upload-file" type="file" accept=".mp3,.wav,.m4a,.ogg,.opus,.flac,.aac">
+        <button type="submit">Upload file</button>
+      </form>
+    </section>
+
+    <section>
+      <h2><span class="method">GET</span> /api/music</h2>
+      <p class="rules">id and title for every song, ordered by id · 10 requests per IP, one token every 12 s</p>
+      <button type="button" id="list-songs">List songs</button>
+    </section>
+
+    <section>
+      <h2><span class="method">GET</span> /api/music/{id}</h2>
+      <p class="rules">a positive song id (digits only) · the file in 32 KiB chunks with a flush after each · 10 requests per IP, one token every 10 s · errors only before the first byte</p>
+      <label for="stream-id">song id</label>
+      <input id="stream-id" inputmode="numeric" placeholder="4">
+      <button type="button" id="stream-song">Stream it</button>
+    </section>
+
+    <section>
+      <h2><span class="method">POST</span> /api/playlists</h2>
+      <p class="rules">a playlist belongs to you, not to the shared library · name max 100 characters, control characters dropped, names are not unique · 10 requests per IP, one token every 12 s</p>
+      <form id="playlist-form">
+        <label for="playlist-name">name</label>
+        <input id="playlist-name" spellcheck="false" autocomplete="off">
+        <button type="submit">Create playlist</button>
+      </form>
+      <div class="actions">
+        <button type="button" id="list-playlists" class="secondary">List my playlists</button>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="method">GET</span> /api/playlists/{id}</h2>
+      <p class="rules">only your own · another user's playlist answers 404 as "not in your playlists" · positions are 1..n and stay contiguous after a remove · titles come from the library row</p>
+      <label for="playlist-id">playlist id</label>
+      <input id="playlist-id" inputmode="numeric" placeholder="1">
+      <label for="add-track-id">track id to add</label>
+      <input id="add-track-id" inputmode="numeric" placeholder="4">
+      <label for="remove-position">position to remove</label>
+      <input id="remove-position" inputmode="numeric" placeholder="1">
+      <div class="actions">
+        <button type="button" id="show-playlist">Show it</button>
+        <button type="button" id="add-to-playlist" class="secondary">Add the track id</button>
+        <button type="button" id="remove-from-playlist" class="secondary">Remove the position</button>
+        <button type="button" id="delete-playlist" class="secondary">Delete the playlist</button>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="method">POST</span> /api/queue</h2>
+      <p class="rules">source is <code>playlist</code>, <code>library</code> or <code>track</code> · filling <em>replaces</em> the queue · a queue stores only songs and order, never what filled it · 10 requests per IP, one token every 12 s, its own bucket</p>
+      <label for="queue-source">source</label>
+      <input id="queue-source" spellcheck="false" autocomplete="off" placeholder="playlist">
+      <label for="queue-source-id">source id (not used for library)</label>
+      <input id="queue-source-id" inputmode="numeric" placeholder="1">
+      <label for="queue-append-id">track id to append</label>
+      <input id="queue-append-id" inputmode="numeric" placeholder="4">
+      <label for="queue-position">position to remove</label>
+      <input id="queue-position" inputmode="numeric" placeholder="1">
+      <div class="actions">
+        <button type="button" id="fill-queue">Fill from the source</button>
+        <button type="button" id="read-queue" class="secondary">Read the queue</button>
+        <button type="button" id="append-queue" class="secondary">Append one song</button>
+        <button type="button" id="remove-queue" class="secondary">Remove the position</button>
+        <button type="button" id="clear-queue" class="secondary">Clear the queue</button>
+      </div>
+    </section>
+
+    <section class="planned">
+      <h2>Not implemented yet</h2>
+      <p class="rules"><code>POST /api/logout</code> answers 404. <code>Range</code> on GET /api/music/{id} is not implemented, so a Range request gets the whole file with 200 — a player that seeks needs it. Renaming a playlist and moving a song to another position are planned in api-docs.md.</p>
+    </section>
+
+  </div>
+
+  <section class="log">
+    <h2>Response log <button type="button" id="clear-log">Clear log</button></h2>
+    <p class="hint">The newest request is at the top. The file picker is filtered to the accepted extensions and nothing else here checks the fields first, so what shows is what the server answered.</p>
+    <ol id="log"></ol>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
