@@ -18,6 +18,7 @@ import 'package:saphire_client/features/player/domain/player.dart';
 import 'package:saphire_client/features/upload/data/upload_repository.dart';
 import 'package:saphire_client/shared/widgets/nav_bar.dart';
 import 'package:saphire_client/shared/widgets/player_bar.dart';
+import 'package:saphire_client/shared/widgets/saphire_logo.dart';
 
 import '../../support/fake_player.dart';
 import '../../support/stub_adapter.dart';
@@ -146,6 +147,40 @@ void main() {
 
     expect(find.textContaining('Guten'), findsOneWidget);
     expect(find.textContaining('lukas'), findsOneWidget);
+  });
+
+  // The logo is the one fixed point of the frame: it stays in the top-left corner on a
+  // desktop and on a phone, and the scrolling sidebar moves below it instead of past it.
+  testWidgets('the logo keeps its top-left corner on desktop and phone', (
+    tester,
+  ) async {
+    await openHome(tester);
+
+    final logo = find.byType(SaphireLogo);
+    expect(logo, findsOneWidget);
+    expect(tester.getRect(logo).topLeft, const Offset(16, 16));
+    expect(
+      find.ancestor(of: logo, matching: find.byType(SingleChildScrollView)),
+      findsNothing,
+    );
+
+    tester.view
+      ..physicalSize = const Size(420, 900)
+      ..devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    expect(logo, findsOneWidget);
+    expect(tester.getRect(logo).topLeft, const Offset(16, 16));
+    expect(tester.takeException(), isNull);
+
+    // A window shorter than a page can use drops the logo rather than pushing the page over.
+    tester.view
+      ..physicalSize = const Size(700, 240)
+      ..devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    expect(logo, findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('an uploaded song shows up on the page', (tester) async {

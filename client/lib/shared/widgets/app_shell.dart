@@ -194,6 +194,17 @@ class _AppShellState extends State<AppShell> {
           body: SafeArea(
             child: Column(
               children: [
+                // The phone has no sidebar to hold the logo, so the same corner sits above
+                // the page. The full-screen player keeps the whole page to itself, and a
+                // window too short for its pages drops the logo instead of overflowing them.
+                if (!wide && !fullscreen && constraints.maxHeight >= 300)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SaphireLogo(size: 44),
+                    ),
+                  ),
                 if (wide)
                   Expanded(
                     child: Row(
@@ -201,33 +212,48 @@ class _AppShellState extends State<AppShell> {
                       children: [
                         SizedBox(
                           width: _sidebarWidth,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    16,
-                                    16,
-                                    12,
-                                  ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // The logo keeps its corner while the lists under it scroll, so
+                              // every page shows the brand at the same place.
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  16,
+                                  12,
+                                ),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
                                   child: SaphireLogo(size: 44),
                                 ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
+                              ),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        child: NavBar(
+                                          selected: widget.selected,
+                                        ),
+                                      ),
+                                      LibrarySidebar(
+                                        playlists: widget.sidebarPlaylists,
+                                        localLibrary: localLibrary,
+                                        localMode: widget.localMode,
+                                      ),
+                                      ?widget.sidebarExtra,
+                                    ],
                                   ),
-                                  child: NavBar(selected: widget.selected),
                                 ),
-                                LibrarySidebar(
-                                  playlists: widget.sidebarPlaylists,
-                                  localLibrary: localLibrary,
-                                  localMode: widget.localMode,
-                                ),
-                                ?widget.sidebarExtra,
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                         // The sidebar is as wide as the person makes it; this is the grip that
