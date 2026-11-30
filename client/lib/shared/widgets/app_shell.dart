@@ -235,14 +235,7 @@ class _AppShellState extends State<AppShell> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                        ),
-                                        child: NavBar(
-                                          selected: widget.selected,
-                                        ),
-                                      ),
+                                      NavBar(selected: widget.selected),
                                       LibrarySidebar(
                                         playlists: widget.sidebarPlaylists,
                                         localLibrary: localLibrary,

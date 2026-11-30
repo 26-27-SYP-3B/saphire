@@ -57,6 +57,7 @@ class NavBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           hoverColor: hover,
           child: Padding(
+            // The 12 px left edge is the one every sidebar row uses; the phone row keeps its own.
             padding: vertical
                 ? const EdgeInsets.fromLTRB(12, 10, 12, 10)
                 : const EdgeInsets.symmetric(horizontal: 8, vertical: 13),
