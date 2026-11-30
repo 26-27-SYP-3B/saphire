@@ -11,6 +11,7 @@ import '../../../core/utils/pick_audio.dart';
 import '../../../shared/domain/track.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
+import '../../../shared/widgets/glass.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../playlists/data/playlist_repository.dart';
 import '../../playlists/domain/playlist.dart';
@@ -678,14 +679,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 8 : 16, 24, 0),
                   child: Row(
                     children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            GradientText(
                               'Bibliothek',
                               style: theme.textTheme.displaySmall,
                             ),
@@ -731,7 +732,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 8 : 16, 24, 0),
                   child: Row(
                     children: [
                       Expanded(
@@ -777,7 +778,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 6 : 12, 24, 0),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -794,7 +795,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 if (songsView && _filters.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                    padding: EdgeInsets.fromLTRB(24, phone ? 4 : 10, 24, 0),
                     child: Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -1007,14 +1008,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: current ? scheme.surfaceContainer : null,
+          color: current ? fieldBackground : null,
           border: Border(
             left: BorderSide(
-              color: current ? scheme.primary : Colors.transparent,
+              color: current ? accent : Colors.transparent,
               width: 2,
             ),
-            bottom: const BorderSide(color: hairline),
+            bottom: const BorderSide(color: glassBorderSoft),
           ),
+          boxShadow: current
+              ? [
+                  BoxShadow(
+                    color: accent.withValues(alpha: 0.14),
+                    blurRadius: 20,
+                    spreadRadius: -6,
+                  ),
+                ]
+              : null,
         ),
         child: Row(
           children: [
@@ -1073,39 +1083,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _songCard(Track track) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
-    return InkWell(
-      onTap: _busy ? null : () => _play(track),
-      onSecondaryTapDown: (details) =>
-          _contextMenu(details.globalPosition, track),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => TrackArt(
-                cover: track.cover,
-                size: constraints.maxWidth,
-                radius: 8,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            track.title,
-            style: theme.textTheme.labelLarge,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Text(
-            track.isLocal
-                ? 'Lokal'
-                : (_artistOf(track).isEmpty ? unknownValue : _artistOf(track)),
-            style: theme.textTheme.bodySmall?.copyWith(color: mutedText),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer.withValues(alpha: 0.46),
+        border: Border.all(color: glassBorderSoft),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.24),
+            blurRadius: 20,
+            offset: const Offset(0, 12),
           ),
         ],
+      ),
+      child: InkWell(
+        onTap: _busy ? null : () => _play(track),
+        borderRadius: BorderRadius.circular(12),
+        onSecondaryTapDown: (details) =>
+            _contextMenu(details.globalPosition, track),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => TrackArt(
+                  cover: track.cover,
+                  size: constraints.maxWidth,
+                  radius: 12,
+                ),
+              ),
+            ),
+            const SizedBox(height: 9),
+            Text(
+              track.title,
+              style: theme.textTheme.labelLarge,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              track.isLocal
+                  ? 'Lokal'
+                  : (_artistOf(track).isEmpty
+                        ? unknownValue
+                        : _artistOf(track)),
+              style: theme.textTheme.bodySmall?.copyWith(color: mutedText),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1441,63 +1470,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) {
     final theme = Theme.of(context);
 
-    return Container(
+    return GlassPanel(
       margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(12),
-      constraints: const BoxConstraints(maxHeight: 320),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainer,
-        border: Border.all(color: theme.colorScheme.outline),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final category in filterKeys)
-                    if ((options[category] ?? const []).isNotEmpty) ...[
-                      Text(category, style: theme.textTheme.labelLarge),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final value in options[category]!)
-                            FilterChip(
-                              key: ValueKey('filter-$category-$value'),
-                              label: Text(value),
-                              selected:
-                                  selected[category]?.contains(value) ?? false,
-                              onSelected: (_) => onToggle(category, value),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                ],
+      radius: 20,
+      blur: 18,
+      padding: const EdgeInsets.all(14),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 320),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final category in filterKeys)
+                      if ((options[category] ?? const []).isNotEmpty) ...[
+                        Text(category, style: theme.textTheme.labelLarge),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final value in options[category]!)
+                              FilterChip(
+                                key: ValueKey('filter-$category-$value'),
+                                label: Text(value),
+                                selected:
+                                    selected[category]?.contains(value) ??
+                                    false,
+                                onSelected: (_) => onToggle(category, value),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                  ],
+                ),
               ),
             ),
-          ),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              if (showReset)
-                TextButton(
-                  onPressed: selected.isEmpty ? null : onReset,
-                  child: const Text('Filter zurücksetzen'),
-                ),
-              if (onApply != null)
-                FilledButton(onPressed: onApply, child: const Text('Anwenden')),
-            ],
-          ),
-        ],
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (showReset)
+                  TextButton(
+                    onPressed: selected.isEmpty ? null : onReset,
+                    child: const Text('Filter zurücksetzen'),
+                  ),
+                if (onApply != null)
+                  FilledButton(
+                    onPressed: onApply,
+                    child: const Text('Anwenden'),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

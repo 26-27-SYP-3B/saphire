@@ -37,13 +37,18 @@ class LibrarySidebar extends StatelessWidget {
         onTap: to == null ? null : () => _go(context, to),
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           decoration: BoxDecoration(
-            color: fieldBackground,
-            border: Border.all(color: hairline),
-            borderRadius: BorderRadius.circular(20),
+            color: Colors.white.withValues(alpha: 0.055),
+            border: Border.all(color: glassBorderSoft),
+            borderRadius: BorderRadius.circular(999),
           ),
-          child: Text(label, style: theme.textTheme.labelSmall),
+          child: Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
     );
@@ -102,14 +107,14 @@ class LibrarySidebar extends StatelessWidget {
                         const Icon(
                           Icons.library_books,
                           size: 22,
-                          color: mutedText,
+                          color: accentBright,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
                             'Deine Bibliothek',
                             style: theme.textTheme.titleMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
+                              color: scheme.onSurface,
                             ),
                           ),
                         ),

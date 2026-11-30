@@ -969,12 +969,22 @@ class _QueuePanelState extends State<QueuePanel> {
       child: Container(
         decoration: current
             ? BoxDecoration(
-                color: scheme.surfaceContainer,
-                border: Border.all(color: scheme.primary),
-                borderRadius: BorderRadius.circular(10),
+                color: accent.withValues(alpha: 0.14),
+                border: Border.all(color: accent.withValues(alpha: 0.55)),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: accent.withValues(alpha: 0.12),
+                    blurRadius: 20,
+                    spreadRadius: -6,
+                  ),
+                ],
               )
             : (dropOn
-                  ? BoxDecoration(border: Border.all(color: scheme.primary))
+                  ? BoxDecoration(
+                      border: Border.all(color: accentBright),
+                      borderRadius: BorderRadius.circular(14),
+                    )
                   : null),
         padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
         child: Row(

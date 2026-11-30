@@ -8,6 +8,7 @@ import '../../../core/storage/settings_store.dart';
 import '../../../shared/domain/track.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
+import '../../../shared/widgets/glass.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/data/local_library.dart';
@@ -217,18 +218,59 @@ class _SearchScreenState extends State<SearchScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
-            child: Text('Suche', style: theme.textTheme.displaySmall),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
-            child: TextField(
-              controller: _search,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'Wonach suchst du?',
-                prefixIcon: Icon(Icons.search),
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+            child: GlassPanel(
+              radius: 24,
+              blur: 24,
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GradientText(
+                          'Suche',
+                          style: theme.textTheme.displaySmall,
+                        ),
+                      ),
+                      GlassPill(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.explore_outlined,
+                              size: 14,
+                              color: accentBright,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'ENTDECKEN',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: accentBright,
+                                letterSpacing: 1.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _search,
+                    autofocus: true,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Wonach suchst du?',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -261,10 +303,36 @@ class _SearchScreenState extends State<SearchScreen> {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
-        child: Text(
-          hint,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium?.copyWith(color: mutedText),
+        child: GlassPanel(
+          radius: 28,
+          blur: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: [
+                      accent.withValues(alpha: 0.32),
+                      accentViolet.withValues(alpha: 0.18),
+                    ],
+                  ),
+                  border: Border.all(color: glassBorder),
+                ),
+                child: const Icon(Icons.travel_explore, color: accentBright),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                hint,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(color: mutedText),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -272,9 +340,12 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _empty(ThemeData theme) {
     return Center(
-      child: Text(
-        'Keine Songs gefunden.',
-        style: theme.textTheme.bodyMedium?.copyWith(color: mutedText),
+      child: GlassPill(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+        child: Text(
+          'Keine Songs gefunden.',
+          style: theme.textTheme.bodyMedium?.copyWith(color: mutedText),
+        ),
       ),
     );
   }
@@ -290,11 +361,22 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: _busy ? null : () => _play(track),
       onSecondaryTapDown: (details) =>
           _contextMenu(details.globalPosition, track),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: current
+              ? accent.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.035),
+          border: Border.all(
+            color: current ? accent.withValues(alpha: 0.4) : glassBorderSoft,
+          ),
+          borderRadius: BorderRadius.circular(14),
+        ),
         child: Row(
           children: [
-            TrackArt(cover: track.cover, size: 48),
+            TrackArt(cover: track.cover, size: 48, radius: 10),
             const SizedBox(width: 12),
             Expanded(
               child: Column(

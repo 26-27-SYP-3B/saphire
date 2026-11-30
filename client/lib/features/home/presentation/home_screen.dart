@@ -4,11 +4,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/theme.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_audio.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
+import '../../../shared/widgets/glass.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../auth/domain/user.dart';
 import '../../library/data/library_repository.dart';
@@ -313,6 +315,19 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
   }
 
+  /// The first song of every album the library names, in the order the library returned them.
+  /// A song without an album tag is not an album; the home page shows songs elsewhere.
+  List<({String album, String artist, Track track})> _albums() {
+    final seen = <String>{};
+    final albums = <({String album, String artist, Track track})>[];
+    for (final track in _library) {
+      final album = track.album.trim();
+      if (album.isEmpty || !seen.add(album)) continue;
+      albums.add((album: album, artist: displayArtist(track), track: track));
+    }
+    return albums.take(6).toList();
+  }
+
   /// The same search over the songs on this device, so a phone without a server can search too.
   List<LocalTrack> _localResults() {
     final query = _search.text.trim().toLowerCase();
@@ -383,6 +398,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final scheme = theme.colorScheme;
     final results = _results();
     final localResults = _localResults();
+    final albums = _albums();
     // While something is typed the page is a result list: the same songs under their sections
     // would say the same thing twice.
     final searching = _search.text.trim().isNotEmpty;
@@ -416,6 +432,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     _row([
                       for (final entry in results) _songCard(entry),
                       for (final track in localResults) _localCard(track),
+                    ]),
+                  ],
+                  if (!searching && albums.isNotEmpty) ...[
+                    _section('Deine Alben'),
+                    _row([
+                      for (final album in albums)
+                        _albumCard(album.album, album.artist, album.track),
                     ]),
                   ],
                   if (!searching) ...[
@@ -498,81 +521,100 @@ class _HomeScreenState extends State<HomeScreen> {
     final wide = MediaQuery.sizeOf(context).width >= AppShell.wideAt;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
-      child: Row(
-        children: [
-          if (wide) ...[
-            Icon(Icons.chevron_left, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 8),
-            Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 16),
-          ],
-          Expanded(
-            // The server has no search endpoint, so what is typed here filters the library
-            // this page loaded once (see the shortcut in library/data/library_repository.dart).
-            child: TextField(
-              controller: _search,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'Was möchtest du wiedergeben?',
-              ),
-            ),
-          ),
-          const SizedBox(width: 16),
-          Icon(Icons.notifications_outlined, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 16),
-          PopupMenuButton<String>(
-            tooltip: 'Konto',
-            offset: const Offset(0, 44),
-            onSelected: (value) {
-              if (value == 'settings') {
-                context.go('/settings');
-                return;
-              }
-              // Local mode ends with a login: the form saves that choice, so the next
-              // start asks for the password again instead of opening the home screen.
-              if (value == 'connect') {
-                // Without a saved server there is no address for the login; the
-                // guided start asks for one first. Otherwise the login would go to the default server.
-                context.go(_settings.serverBase == null ? '/setup' : '/login');
-                return;
-              }
-              if (value != 'logout') return;
-              // There is no logout endpoint yet (api-docs.md, Upcoming), so
-              // dropping the token here is the whole logout on this side.
-              widget.repository.logout();
-              context.go('/login');
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'settings',
-                child: Text('Einstellungen'),
-              ),
-              if (_settings.localMode)
-                const PopupMenuItem(
-                  value: 'connect',
-                  child: Text('Mit Server verbinden'),
-                )
-              else
-                const PopupMenuItem(value: 'logout', child: Text('Abmelden')),
+      padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, wide ? 24 : 16, 2),
+      child: GlassPanel(
+        radius: 20,
+        blur: 22,
+        padding: EdgeInsets.fromLTRB(wide ? 12 : 8, 7, wide ? 10 : 7, 7),
+        child: Row(
+          children: [
+            if (wide) ...[
+              Icon(Icons.chevron_left, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 16),
             ],
-            child: Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                borderRadius: BorderRadius.circular(17),
-              ),
-              child: Text(
-                name == null ? '?' : name.substring(0, 1).toUpperCase(),
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: scheme.onPrimary,
+            Expanded(
+              // The server has no search endpoint, so what is typed here filters the library
+              // this page loaded once (see the shortcut in library/data/library_repository.dart).
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: 'Was möchtest du wiedergeben?',
                 ),
               ),
             ),
-          ),
-        ],
+            SizedBox(width: wide ? 12 : 8),
+            Icon(Icons.notifications_outlined, color: scheme.onSurfaceVariant),
+            SizedBox(width: wide ? 12 : 8),
+            PopupMenuButton<String>(
+              tooltip: 'Konto',
+              offset: const Offset(0, 44),
+              onSelected: (value) {
+                if (value == 'settings') {
+                  context.go('/settings');
+                  return;
+                }
+                // Local mode ends with a login: the form saves that choice, so the next
+                // start asks for the password again instead of opening the home screen.
+                if (value == 'connect') {
+                  // Without a saved server there is no address for the login; the
+                  // guided start asks for one first. Otherwise the login would go to the default server.
+                  context.go(
+                    _settings.serverBase == null ? '/setup' : '/login',
+                  );
+                  return;
+                }
+                if (value != 'logout') return;
+                // There is no logout endpoint yet (api-docs.md, Upcoming), so
+                // dropping the token here is the whole logout on this side.
+                widget.repository.logout();
+                context.go('/login');
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'settings',
+                  child: Text('Einstellungen'),
+                ),
+                if (_settings.localMode)
+                  const PopupMenuItem(
+                    value: 'connect',
+                    child: Text('Mit Server verbinden'),
+                  )
+                else
+                  const PopupMenuItem(value: 'logout', child: Text('Abmelden')),
+              ],
+              child: Container(
+                width: wide ? 36 : 32,
+                height: wide ? 36 : 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [accentBright, accent, accentViolet],
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: glassBorder),
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.3),
+                      blurRadius: 16,
+                      spreadRadius: -4,
+                    ),
+                  ],
+                ),
+                child: Text(
+                  name == null ? '?' : name.substring(0, 1).toUpperCase(),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: scheme.onPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -584,6 +626,31 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        GlassPill(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: const BoxDecoration(
+                  color: accentBright,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'DEIN MIX',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: accentBright,
+                  letterSpacing: 1.6,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         Text.rich(
           TextSpan(
             text: '${greetingFor(DateTime.now())}, ',
@@ -664,52 +731,94 @@ class _HomeScreenState extends State<HomeScreen> {
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final tint = [
+      accent,
+      accentViolet,
+      accentBright,
+    ][item.title.hashCode.abs() % 3];
 
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        border: Border.all(color: scheme.outline),
-        borderRadius: BorderRadius.circular(12),
+        color: scheme.surfaceContainer.withValues(alpha: 0.56),
+        border: Border.all(color: glassBorderSoft),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: 22,
+            offset: const Offset(0, 12),
+          ),
+        ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // The mock has pictures here. Until the library has an API, a
             // gradient in the brand color stands in for one.
-            Container(
-              width: double.infinity,
-              height: 96,
-              alignment: Alignment.bottomLeft,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    scheme.primary.withValues(alpha: 0.35),
-                    scheme.surface,
-                  ],
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      tint.withValues(alpha: 0.46),
+                      accentViolet.withValues(alpha: 0.16),
+                      scheme.surface,
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: glassBorderSoft),
                 ),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: item.cover == null
-                  ? Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Icon(item.icon, color: scheme.onSurface),
-                    )
-                  : ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.memory(
-                        item.cover!,
-                        fit: BoxFit.cover,
-                        cacheWidth: 400,
-                        errorBuilder: (context, error, stack) => Padding(
-                          padding: const EdgeInsets.all(10),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (item.cover == null)
+                      Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Align(
+                          alignment: Alignment.bottomLeft,
                           child: Icon(item.icon, color: scheme.onSurface),
+                        ),
+                      )
+                    else
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.memory(
+                          item.cover!,
+                          fit: BoxFit.cover,
+                          cacheWidth: 400,
+                          errorBuilder: (context, error, stack) => Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Align(
+                              alignment: Alignment.bottomLeft,
+                              child: Icon(item.icon, color: scheme.onSurface),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: IgnorePointer(
+                        child: GlassPill(
+                          padding: const EdgeInsets.all(7),
+                          fill: Colors.black.withValues(alpha: 0.32),
+                          borderColor: glassBorder,
+                          child: Icon(
+                            Icons.play_arrow_rounded,
+                            size: 16,
+                            color: scheme.onSurface,
+                          ),
                         ),
                       ),
                     ),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 10),
             Text(
@@ -747,6 +856,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// One album from the loaded library. Tapping it starts its first song, so the row is a
+  /// real shortcut rather than a picture that does nothing.
+  Widget _albumCard(String album, String artist, Track first) {
+    return InkWell(
+      onTap: _busy ? null : () => _play(first),
+      child: _card((
+        title: album,
+        meta: artist,
+        icon: Icons.album_outlined,
+        cover: first.cover,
+      )),
+    );
+  }
+
   /// A local song: the same card as a library song, but the line under the title says it
   /// comes from this device and not from the server.
   Widget _localCard(LocalTrack track) {
@@ -771,10 +894,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
+        color: scheme.surfaceContainer.withValues(alpha: 0.56),
         // A refused file is marked as refused, so the row can be told apart.
-        border: Border.all(color: failed ? scheme.error : scheme.outline),
-        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: failed ? scheme.error : glassBorderSoft),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.24),
+            blurRadius: 18,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),

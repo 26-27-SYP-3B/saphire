@@ -30,7 +30,15 @@ class TrackArt extends StatelessWidget {
       child: Container(
         width: size,
         height: size,
-        color: fieldBackground,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [fieldBackground, elevated],
+          ),
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: glassBorderSoft),
+        ),
         child: image == null
             ? Icon(icon, size: size * 0.42, color: mutedText)
             : Image.memory(

@@ -2,12 +2,14 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../../app/theme.dart';
 import '../../../core/config/api_config.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_image.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
+import '../../../shared/widgets/glass.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/data/local_library.dart';
@@ -887,9 +889,27 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     }
   }
 
+  /// A sentence the page just produced. Success is a quiet line; a refusal keeps the error
+  /// colour, so a red line never means "that worked".
+  Color _noteColor(ThemeData theme) {
+    final text = _note ?? '';
+    final success =
+        text.contains('angelegt') ||
+        text.contains('hinzugefügt') ||
+        text.contains('eingefügt') ||
+        text.contains('entfernt') ||
+        text.contains('gelegt') ||
+        text.contains('gestartet') ||
+        text.contains('startet');
+    return success
+        ? theme.colorScheme.onSurfaceVariant
+        : theme.colorScheme.error;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final phone = MediaQuery.sizeOf(context).width < 640;
 
     return AppShell(
       selected: '/playlists',
@@ -909,13 +929,23 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             Row(
               children: [
                 Expanded(
-                  child: Text('Playlists', style: theme.textTheme.displaySmall),
+                  child: GradientText(
+                    'Playlists',
+                    style: theme.textTheme.displaySmall,
+                  ),
                 ),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _createSheet,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Playlist erstellen'),
-                ),
+                if (phone)
+                  IconButton.filled(
+                    tooltip: 'Playlist erstellen',
+                    onPressed: _busy ? null : _createSheet,
+                    icon: const Icon(Icons.add),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _createSheet,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Playlist erstellen'),
+                  ),
               ],
             ),
             if (_note != null) ...[
@@ -923,7 +953,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
               Text(
                 _note!,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.error,
+                  color: _noteColor(theme),
                 ),
               ),
             ],
@@ -936,8 +966,8 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                   if (constraints.maxWidth < 640) {
                     return Column(
                       children: [
-                        SizedBox(height: 180, child: _list()),
-                        const SizedBox(height: 16),
+                        SizedBox(height: 136, child: _list()),
+                        const SizedBox(height: 12),
                         Expanded(child: _detail(theme)),
                       ],
                     );
@@ -945,9 +975,24 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
 
                   return Row(
                     children: [
-                      SizedBox(width: 300, child: _list()),
-                      const SizedBox(width: 20),
-                      Expanded(child: _detail(theme)),
+                      SizedBox(
+                        width: 300,
+                        child: GlassPanel(
+                          radius: 24,
+                          blur: 20,
+                          padding: const EdgeInsets.all(8),
+                          child: _list(),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: GlassPanel(
+                          radius: 24,
+                          blur: 20,
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                          child: _detail(theme),
+                        ),
+                      ),
                     ],
                   );
                 },
@@ -1048,8 +1093,8 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       children: [
         _Cover(
           cover: _covers[coverKey],
-          size: compact ? 96 : 140,
-          radius: 8,
+          size: compact ? 80 : 140,
+          radius: 16,
           onTap: _busy ? null : () => _pickCover(coverKey),
         ),
         const SizedBox(width: 20),
@@ -1103,7 +1148,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       padding: EdgeInsets.zero,
       children: [
         header,
-        const SizedBox(height: 20),
+        SizedBox(height: compact ? 14 : 20),
         Row(
           children: [
             OutlinedButton.icon(
@@ -1255,7 +1300,11 @@ class _Cover extends StatelessWidget {
         child: Container(
           width: size,
           height: size,
-          color: scheme.surfaceContainer,
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            border: Border.all(color: glassBorderSoft),
+            borderRadius: BorderRadius.circular(radius),
+          ),
           child: cover == null
               ? Icon(icon, size: size / 2, color: scheme.onSurfaceVariant)
               : Image.memory(

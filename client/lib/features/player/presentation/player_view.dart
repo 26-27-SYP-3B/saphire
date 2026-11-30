@@ -170,20 +170,29 @@ class _PlayerViewState extends State<PlayerView> {
                   end: Alignment.bottomCenter,
                   colors: [
                     _coverColor == null
-                        ? fieldBackground
-                        : Color.lerp(_coverColor, fieldBackground, 0.45)!,
-                    playerCard,
-                    canvas,
+                        ? fieldBackground.withValues(alpha: 0.86)
+                        : Color.lerp(
+                            _coverColor,
+                            fieldBackground,
+                            0.45,
+                          )!.withValues(alpha: 0.84),
+                    playerCard.withValues(alpha: 0.92),
+                    canvas.withValues(alpha: 0.96),
                   ],
                   stops: const [0, 0.55, 1],
                 ),
-                border: Border.all(color: playerCardBorder),
+                border: Border.all(color: glassBorder),
                 borderRadius: BorderRadius.circular(36),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    blurRadius: 30,
-                    offset: const Offset(0, 18),
+                    color: Colors.black.withValues(alpha: 0.46),
+                    blurRadius: 42,
+                    offset: const Offset(0, 22),
+                  ),
+                  BoxShadow(
+                    color: accent.withValues(alpha: 0.1),
+                    blurRadius: 70,
+                    spreadRadius: -12,
                   ),
                 ],
               ),
@@ -270,11 +279,16 @@ class _PlayerViewState extends State<PlayerView> {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(28),
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [canvas, fieldBackground, elevated],
-                stops: [0, 0.55, 1],
+                colors: [
+                  canvas,
+                  fieldBackground,
+                  accent.withValues(alpha: 0.2),
+                  elevated,
+                ],
+                stops: const [0, 0.45, 0.72, 1],
               ),
             ),
             child: Center(

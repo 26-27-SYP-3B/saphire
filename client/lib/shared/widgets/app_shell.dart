@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/theme.dart';
 import '../../core/storage/session_store.dart';
 
 import '../../features/library/data/library_repository.dart';
@@ -11,6 +12,7 @@ import '../../features/player/presentation/player_view.dart';
 import '../../features/player/presentation/queue_panel.dart';
 import '../../features/playlists/data/playlist_repository.dart';
 import '../../features/playlists/domain/playlist.dart';
+import 'glass.dart';
 import 'library_sidebar.dart';
 import 'nav_bar.dart';
 import 'now_playing_header.dart';
@@ -103,28 +105,32 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final localLibrary = widget.localLibrary ?? LocalLibrary();
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= AppShell.wideAt;
 
-        Widget content = widget.child;
         // The full-screen player is a phone view. A desktop has the right column instead, so a
         // window that grew wide while the player was open simply shows the page again.
-        if (_playerOpen && !wide) {
-          content = PlayerView(
-            player: widget.player,
-            onQueueOpen: () => setState(() {
-              _playerOpen = false;
-              _queueOpen = true;
-            }),
-            onClose: () => setState(() => _playerOpen = false),
-          );
-        }
+        final fullscreenPlayer = _playerOpen && !wide;
+        final Widget page = fullscreenPlayer
+            ? PlayerView(
+                player: widget.player,
+                onQueueOpen: () => setState(() {
+                  _playerOpen = false;
+                  _queueOpen = true;
+                }),
+                onClose: () => setState(() => _playerOpen = false),
+              )
+            : GlassPanel(
+                radius: 28,
+                blur: 26,
+                padding: EdgeInsets.zero,
+                child: SizedBox.expand(child: widget.child),
+              );
 
+        Widget content = page;
         if (_queueOpen) {
           final panel = QueuePanel(
             queues: widget.queues,
@@ -139,49 +145,94 @@ class _AppShellState extends State<AppShell> {
             onClose: () => setState(() => _queueOpen = false),
           );
 
-          content = wide
-              ? Row(
-                  children: [
-                    Expanded(child: content),
-                    SizedBox(
-                      width: AppShell.queueWidth,
-                      child: Column(
-                        children: [
-                          NowPlayingHeader(player: widget.player),
-                          Expanded(child: panel),
-                        ],
+          final queueColumn = Column(
+            children: [
+              NowPlayingHeader(player: widget.player),
+              Expanded(child: panel),
+            ],
+          );
+
+          if (wide && constraints.maxWidth >= 1200) {
+            content = Row(
+              children: [
+                Expanded(child: page),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: AppShell.queueWidth,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 8),
+                    child: GlassPanel(
+                      radius: 28,
+                      blur: 26,
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                      child: queueColumn,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          } else if (wide) {
+            // At an in-between width three columns would squeeze the page until its own
+            // header breaks. The queue becomes a floating right-hand sheet instead, so the
+            // page keeps its full width and the queue still has room for its rows.
+            content = Stack(
+              children: [
+                content,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.18),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 12,
+                  right: 0,
+                  bottom: 8,
+                  width: AppShell.queueWidth,
+                  child: GlassPanel(
+                    radius: 28,
+                    blur: 30,
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                    child: queueColumn,
+                  ),
+                ),
+              ],
+            );
+          } else {
+            // A drop-up, not a page: it covers the lower part of what the person was looking
+            // at, so the page stays where it was and closing it costs no navigation. The bar
+            // below stays visible, because the queue and the bar are the same song.
+            content = Stack(
+              children: [
+                content,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.14),
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.maxHeight * 0.62,
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: GlassPanel(
+                        radius: 28,
+                        blur: 30,
+                        padding: EdgeInsets.zero,
+                        child: panel,
                       ),
                     ),
-                  ],
-                )
-              // A drop-up, not a page: it covers the lower part of what the person was looking
-              // at, so the page stays where it was and closing it costs no navigation. The bar
-              // below stays visible, because the queue and the bar are the same song.
-              : Stack(
-                  children: [
-                    content,
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: constraints.maxHeight * 0.62,
-                        ),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: Material(
-                            color: scheme.surface,
-                            elevation: 8,
-                            clipBehavior: Clip.antiAlias,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(20),
-                            ),
-                            child: panel,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
+                  ),
+                ),
+              ],
+            );
+          }
         }
 
         // On a phone the full player is the whole page, so the bar and the navigation are not
@@ -190,7 +241,7 @@ class _AppShellState extends State<AppShell> {
         final fullscreen = !wide && _playerOpen;
 
         final body = Scaffold(
-          backgroundColor: scheme.surface,
+          backgroundColor: Colors.transparent,
           body: SafeArea(
             child: Column(
               children: [
@@ -201,32 +252,42 @@ class _AppShellState extends State<AppShell> {
                       children: [
                         SizedBox(
                           width: _sidebarWidth,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    16,
-                                    16,
-                                    12,
-                                  ),
-                                  child: SaphireLogo(size: 44),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 12, 0, 8),
+                            child: GlassPanel(
+                              radius: 28,
+                              blur: 26,
+                              padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        4,
+                                        2,
+                                        4,
+                                        14,
+                                      ),
+                                      child: SaphireLogo(size: 44),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      child: NavBar(selected: widget.selected),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    LibrarySidebar(
+                                      playlists: widget.sidebarPlaylists,
+                                      localLibrary: localLibrary,
+                                      localMode: widget.localMode,
+                                    ),
+                                    ?widget.sidebarExtra,
+                                  ],
                                 ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                  ),
-                                  child: NavBar(selected: widget.selected),
-                                ),
-                                LibrarySidebar(
-                                  playlists: widget.sidebarPlaylists,
-                                  localLibrary: localLibrary,
-                                  localMode: widget.localMode,
-                                ),
-                                ?widget.sidebarExtra,
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -241,17 +302,38 @@ class _AppShellState extends State<AppShell> {
                                   .clamp(200.0, 380.0);
                             }),
                             child: Container(
-                              width: 6,
+                              width: 8,
+                              alignment: Alignment.center,
                               color: Colors.transparent,
+                              child: Container(
+                                width: 2,
+                                height: 54,
+                                decoration: BoxDecoration(
+                                  color: glassBorderSoft,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                        Expanded(child: content),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 12, 12, 8),
+                            child: content,
+                          ),
+                        ),
                       ],
                     ),
                   )
                 else
-                  Expanded(child: content),
+                  Expanded(
+                    child: fullscreen
+                        ? content
+                        : Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                            child: content,
+                          ),
+                  ),
                 if (!fullscreen)
                   PlayerBar(
                     player: widget.player,
