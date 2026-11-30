@@ -159,6 +159,95 @@ void main() {
     expect(find.text('0:11'), findsOneWidget);
   });
 
+  // The ten-second jumps belong to the desktop bar, so they have to reach the player from there.
+  testWidgets('the bar jumps ten seconds back and forward', (tester) async {
+    final audio = FakePlayer();
+    addTearDown(audio.dispose);
+    final wiring = Wiring(
+      loggedIn(),
+      queueAdapter: StubAdapter(200, <Object>[]),
+      audio: audio,
+    );
+    addTearDown(wiring.dispose);
+
+    wiring.queue.fill([
+      QueueEntry(
+        position: 1,
+        trackId: 8,
+        title: 'Technogal.mp3',
+        artist: 'Kraftwerk',
+      ),
+    ]);
+    await wiring.player.playCurrent();
+    audio
+      ..length(const Duration(seconds: 60))
+      ..at(const Duration(seconds: 20));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlayerBar(player: wiring.player)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('10 Sekunden zurück'), findsOneWidget);
+    expect(find.byTooltip('10 Sekunden vor'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.forward_10));
+    await tester.pumpAndSettle();
+    expect(audio.sought.last, const Duration(seconds: 30));
+
+    await tester.tap(find.byIcon(Icons.replay_10));
+    await tester.pumpAndSettle();
+    expect(audio.sought.last, const Duration(seconds: 20));
+  });
+
+  // Before the audio reports a length there is no safe end for a forward jump, so both jumps
+  // stay off even though the bar already names the song.
+  testWidgets('the bar keeps the ten-second jumps off without a length', (
+    tester,
+  ) async {
+    final audio = FakePlayer();
+    addTearDown(audio.dispose);
+    final wiring = Wiring(
+      loggedIn(),
+      queueAdapter: StubAdapter(200, <Object>[]),
+      audio: audio,
+    );
+    addTearDown(wiring.dispose);
+
+    wiring.queue.fill([
+      QueueEntry(position: 1, trackId: 8, title: 'Technogal.mp3'),
+    ]);
+    await wiring.player.playCurrent();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PlayerBar(player: wiring.player)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The bar must name the song; otherwise title == null would explain the disabled buttons
+    // and the length guard this test is about would never be exercised.
+    expect(find.text('Technogal.mp3'), findsOneWidget);
+
+    for (final tooltip in ['10 Sekunden zurück', '10 Sekunden vor']) {
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byTooltip(tooltip),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+    }
+    expect(audio.sought, isEmpty);
+  });
+
   // A 320 dp phone is the narrowest shape the transport has to fit. The queue button and the
   // three transport buttons may not push the play button off the card.
   testWidgets('the player fits a small phone', (tester) async {
@@ -234,7 +323,7 @@ void main() {
                 .toList(),
           );
           await wiring.player.playCurrent();
-          // The jump buttons are only on for a song the player knows the length of.
+          // The progress bar is only on for a song the player knows the length of.
           audio.length(const Duration(seconds: 30));
           audio.at(const Duration(seconds: 10));
         },

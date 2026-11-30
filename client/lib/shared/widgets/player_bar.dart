@@ -136,6 +136,9 @@ class _PlayerBarState extends State<PlayerBar> {
     final title = local?.title ?? entry?.title;
     final cover = local?.cover ?? entry?.cover;
     final total = widget.player.duration;
+    // A jump needs a length to clamp against; before the audio reports one, a forward seek
+    // could land past the end and the platform player would throw.
+    final jumpDisabled = title == null || _busy || total == Duration.zero;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -299,6 +302,18 @@ class _PlayerBarState extends State<PlayerBar> {
                               ),
                             ),
                             IconButton(
+                              tooltip: '10 Sekunden zurück',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: jumpDisabled
+                                  ? null
+                                  : () => _control(
+                                      () => widget.player.skip(
+                                        const Duration(seconds: -10),
+                                      ),
+                                    ),
+                              icon: const Icon(Icons.replay_10, size: 20),
+                            ),
+                            IconButton(
                               tooltip: 'Vorheriges Lied',
                               visualDensity: VisualDensity.compact,
                               onPressed: title == null || _busy
@@ -330,6 +345,18 @@ class _PlayerBarState extends State<PlayerBar> {
                                   ? null
                                   : () => _control(() => widget.player.next()),
                               icon: const Icon(Icons.skip_next, size: 22),
+                            ),
+                            IconButton(
+                              tooltip: '10 Sekunden vor',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: jumpDisabled
+                                  ? null
+                                  : () => _control(
+                                      () => widget.player.skip(
+                                        const Duration(seconds: 10),
+                                      ),
+                                    ),
+                              icon: const Icon(Icons.forward_10, size: 20),
                             ),
                             IconButton(
                               tooltip: 'Wiederholen',
