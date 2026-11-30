@@ -179,7 +179,9 @@ class _AppShellState extends State<AppShell> {
               children: [
                 content,
                 Positioned.fill(
-                  child: IgnorePointer(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _queueOpen = false),
                     child: Container(
                       color: Colors.black.withValues(alpha: 0.18),
                     ),
@@ -207,7 +209,9 @@ class _AppShellState extends State<AppShell> {
               children: [
                 content,
                 Positioned.fill(
-                  child: IgnorePointer(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _queueOpen = false),
                     child: Container(
                       color: Colors.black.withValues(alpha: 0.14),
                     ),
