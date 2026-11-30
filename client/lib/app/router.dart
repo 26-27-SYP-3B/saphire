@@ -68,11 +68,9 @@ GoRouter buildRouter({
   final settingsStore = settings ?? SettingsStore();
 
   return GoRouter(
-    // Without a stored server there is nothing to log in to, so the app starts on the
-    // home screen only when the user chose to run without one.
-    initialLocation: settingsStore.localMode
-        ? '/home'
-        : (settingsStore.serverBase == null ? '/setup' : '/login'),
+    // The app always opens on the home screen. The redirect below sends a first run to the
+    // setup and a session that is gone to the login, so a returning user sees no other page.
+    initialLocation: '/home',
     redirect: (context, state) {
       // Without a stored server there is nothing to log in to, so every other
       // address – a web reload of /login included – belongs in the setup. Local mode
