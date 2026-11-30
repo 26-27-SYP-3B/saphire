@@ -221,7 +221,6 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// The create sheet Spotify opens from "+". The cover can be picked before the playlist
   /// exists; it waits in `_newCover` until the create answered with a name or an id.
   Future<void> _createSheet() async {
-    _noteFailed = false;
     _createName.clear();
     Uint8List? cover;
     String? error;
@@ -434,7 +433,6 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// A picked image is kept under `key`; the playlist that is still being created has no
   /// key yet, so its image waits in `_newCover` until the create answers.
   Future<void> _pickCover(String? key) async {
-    _noteFailed = false;
     final picked = await _pickCoverImage();
     if (!mounted) return;
     if (picked.error != null) {
@@ -451,6 +449,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       setState(() {
         _newCover = cover;
         _note = null;
+        _noteFailed = false;
       });
       return;
     }

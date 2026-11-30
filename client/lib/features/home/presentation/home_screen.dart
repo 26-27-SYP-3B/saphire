@@ -846,15 +846,18 @@ class _HomeScreenState extends State<HomeScreen> {
   /// A local song: the same card as a library song, but the line under the title says it
   /// comes from this device and not from the server.
   Widget _localCard(LocalTrack track) {
-    return InkWell(
-      onTap: _busy ? null : () => _playLocal(track),
-      onLongPress: _busy ? null : () => _queueLocal(track),
-      child: _card((
-        title: track.title,
-        meta: '${displayArtist(track.toTrack())} · Lokal',
-        icon: Icons.audiotrack,
-        cover: track.cover,
-      )),
+    return Semantics(
+      hint: 'Lange drücken für die Warteschlange.',
+      child: InkWell(
+        onTap: _busy ? null : () => _playLocal(track),
+        onLongPress: _busy ? null : () => _queueLocal(track),
+        child: _card((
+          title: track.title,
+          meta: '${displayArtist(track.toTrack())} · Lokal',
+          icon: Icons.audiotrack,
+          cover: track.cover,
+        )),
+      ),
     );
   }
 

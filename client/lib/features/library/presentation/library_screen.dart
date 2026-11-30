@@ -873,7 +873,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           else if (_view == LibraryView.albums || _view == LibraryView.artists)
             SliverList(delegate: SliverChildListDelegate(_groupChildren(_view)))
           else
-            ..._songSlivers(rows, searching, filtering),
+            ..._songSlivers(rows, filtering),
         ],
       ),
     );
@@ -881,9 +881,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// The song view as lazy slivers. The list and the grid both build only the rows on screen,
   /// so a cover is decoded when its row becomes visible, not when the page opens.
-  List<Widget> _songSlivers(List<Track> rows, bool searching, bool filtering) {
+  List<Widget> _songSlivers(List<Track> rows, bool filtering) {
     if (rows.isEmpty) {
-      return [SliverToBoxAdapter(child: _empty(searching, filtering))];
+      return [SliverToBoxAdapter(child: _empty(filtering))];
     }
 
     if (_grid) {
@@ -1588,7 +1588,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _empty(bool searching, bool filtering) {
+  Widget _empty(bool filtering) {
     final theme = Theme.of(context);
     final emptyLibrary = _tracks.isEmpty && _local.tracks.isEmpty;
 
@@ -1599,11 +1599,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         children: [
           if (_note == null) ...[
             Text(
-              emptyLibrary
-                  ? 'Noch keine Songs.'
-                  : filtering
-                  ? 'Keine Songs gefunden.'
-                  : 'Keine Songs gefunden.',
+              emptyLibrary ? 'Noch keine Songs.' : 'Keine Songs gefunden.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

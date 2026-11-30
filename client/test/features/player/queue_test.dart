@@ -1,7 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:saphire_client/core/config/api_config.dart';
@@ -1546,11 +1545,52 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Space is the player shortcut, even before a page has taken focus.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(wiring.player.playing, isTrue);
+
     await tester.tap(find.byTooltip('Warteschlange'));
     await tester.pumpAndSettle();
-
     expect(find.byType(QueuePanel), findsOneWidget);
+
+    // Escape closes the overlay from the same focus level.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(QueuePanel), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('space in a text field does not start the player', (
+    tester,
+  ) async {
+    final wiring = Wiring(
+      loggedIn(),
+      queueAdapter: StubAdapter(200, queueAnswer),
+    );
+    addTearDown(wiring.dispose);
+    wiring.queue.fill(mirror(queueAnswer));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          selected: '/home',
+          player: wiring.player,
+          queues: wiring.queues,
+          playlists: wiring.playlists,
+          library: wiring.library,
+          session: wiring.session,
+          child: const Material(child: TextField(autofocus: true)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(wiring.player.playing, isFalse);
   });
 
   // The artist belongs to the song, so a row that moves or becomes a hand-added row keeps it.

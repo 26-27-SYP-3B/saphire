@@ -104,6 +104,32 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Space is a player shortcut only while the focus is not in a text field. A search field
+  /// must be able to receive a space as a character, not start or stop a song.
+  bool _typing() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null) return false;
+    final context = focus.context;
+    if (context == null) return false;
+    if (context.widget is EditableText || context.widget is TextField) {
+      return true;
+    }
+    var editing = false;
+    context.visitAncestorElements((element) {
+      if (element.widget is EditableText || element.widget is TextField) {
+        editing = true;
+        return false;
+      }
+      return true;
+    });
+    return editing;
+  }
+
+  void _togglePlayFromShortcut() {
+    if (_typing()) return;
+    _togglePlay();
+  }
+
   @override
   Widget build(BuildContext context) {
     final localLibrary = widget.localLibrary ?? LocalLibrary();
@@ -286,10 +312,16 @@ class _AppShellState extends State<AppShell> {
                                           message: 'Startseite',
                                           child: InkWell(
                                             borderRadius: BorderRadius.circular(
-                                              10,
+                                              12,
                                             ),
                                             onTap: () => context.go('/home'),
-                                            child: const SaphireLogo(size: 44),
+                                            child: const SizedBox(
+                                              width: 48,
+                                              height: 48,
+                                              child: Center(
+                                                child: SaphireLogo(size: 44),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -389,28 +421,24 @@ class _AppShellState extends State<AppShell> {
           ),
         );
 
-        // Space is what a desktop player uses for play/pause. A focused text field handles the
-        // key itself, so typing a space in a search field does not start a song.
-        return Focus(
-          autofocus: true,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.space): _togglePlay,
-              const SingleActivator(LogicalKeyboardKey.escape): () =>
-                  setState(() {
-                    _queueOpen = false;
-                    _playerOpen = false;
-                  }),
-              const SingleActivator(
-                LogicalKeyboardKey.keyK,
-                control: true,
-              ): () =>
-                  context.go('/search'),
-              const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-                  context.go('/search'),
-            },
-            child: body,
-          ),
+        // The shortcuts sit above the focus node: key events bubble up from the focused
+        // widget, so a binding below its own Focus would never see them. Space checks for a
+        // text field first so typing stays typing.
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.space):
+                _togglePlayFromShortcut,
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                setState(() {
+                  _queueOpen = false;
+                  _playerOpen = false;
+                }),
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+                context.go('/search'),
+            const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+                context.go('/search'),
+          },
+          child: Focus(autofocus: true, child: body),
         );
       },
     );
