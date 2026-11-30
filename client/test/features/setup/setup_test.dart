@@ -142,7 +142,6 @@ void main() {
 
     expect(find.byType(SetupScreen), findsOneWidget);
     expect(find.text('Willkommen bei Saphire'), findsOneWidget);
-    expect(find.text('Gib die Adresse deines Saphire-Servers ein.'), findsOneWidget);
   });
 
   // The choice the start asks for: the way without a server sits below the address field

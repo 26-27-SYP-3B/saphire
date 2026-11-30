@@ -312,7 +312,7 @@ void main() {
   testWidgets('an empty library says so and offers an upload', (tester) async {
     await openLibrary(tester, libraryBody: []);
 
-    expect(find.textContaining('Bibliothek ist noch leer'), findsOneWidget);
+    expect(find.text('Noch keine Songs.'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Song hochladen'), findsOneWidget);
   });
 
@@ -890,7 +890,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('konnten nicht gelesen werden'), findsNothing);
-    expect(find.textContaining('Bibliothek ist noch leer'), findsOneWidget);
+    expect(find.text('Noch keine Songs.'), findsOneWidget);
   });
 
   // The local songs are part of the same list, so a search does not have to look in two

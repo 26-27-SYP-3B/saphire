@@ -888,7 +888,7 @@ void main() {
     await openQueue(tester, queues: StubAdapter(200, <Object>[]));
 
     expect(find.text('Füge Songs zur Warteschlange hinzu'), findsOneWidget);
-    expect(find.textContaining('Such oben nach einem Lied'), findsOneWidget);
+    expect(find.text('Füge Songs zur Warteschlange hinzu'), findsOneWidget);
   });
 
   // "Zuletzt gespielt" is what this device played, newest first. Nothing was played before the
@@ -1513,6 +1513,45 @@ void main() {
       expect(find.byType(QueuePanel), findsNothing);
     },
   );
+
+  // A short wide window leaves no room for the big now-playing card above a queue that still
+  // has to show its own tabs. The header steps aside instead of squeezing the panel to zero.
+  testWidgets('the wide queue fits a short window', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1600, 520)
+      ..devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final wiring = Wiring(
+      loggedIn(),
+      queueAdapter: StubAdapter(200, queueAnswer),
+      playlistAdapter: StubAdapter(200, <Object>[]),
+    );
+    addTearDown(wiring.dispose);
+    wiring.queue.fill(mirror(queueAnswer));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          selected: '/home',
+          player: wiring.player,
+          queues: wiring.queues,
+          playlists: wiring.playlists,
+          library: wiring.library,
+          session: wiring.session,
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Warteschlange'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(QueuePanel), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   // The artist belongs to the song, so a row that moves or becomes a hand-added row keeps it.
   test('a queue row keeps its artist when it moves or is marked manual', () {

@@ -581,7 +581,7 @@ class QueuePlayer {
 
     final entry = queue.current;
     if (entry == null) {
-      return 'Suche ein Lied und öffne es, oder fülle die Warteschlange.';
+      return 'Suche ein Lied.';
     }
     // The tag, or the placeholder. The slot a row sits in is not what the song is.
     return entry.artist.trim().isEmpty ? unknownArtist : entry.artist.trim();

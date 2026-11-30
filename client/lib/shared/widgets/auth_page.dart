@@ -77,54 +77,18 @@ class AuthPage extends StatelessWidget {
                                 children: [
                                   const _LogoGlow(size: 54),
                                   const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'SAPHIRE',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                color: accentBright,
-                                                letterSpacing: 4,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          'MUSIC, IN FOCUS',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                color: muted,
-                                                letterSpacing: 1.8,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  GlassPill(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    child: Icon(
-                                      Icons.lock_outline,
-                                      size: 14,
+                                  Text(
+                                    'SAPHIRE',
+                                    style: theme.textTheme.labelSmall?.copyWith(
                                       color: accentBright,
+                                      letterSpacing: 4,
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 20),
+                              const SizedBox(height: 22),
                               Text(title, style: theme.textTheme.displaySmall),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Deine Musik. Deine Regeln. Ein Raum, der nur dir gehört.',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: muted,
-                                ),
-                              ),
-                              const SizedBox(height: 20),
+                              const SizedBox(height: 22),
                               Form(
                                 key: formKey,
                                 child: Column(

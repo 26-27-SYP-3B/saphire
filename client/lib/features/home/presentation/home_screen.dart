@@ -42,15 +42,6 @@ String greetingFor(DateTime now) {
   return 'Guten Abend';
 }
 
-/// What the server accepts (server/src/music.rs): every audio file, and the client only says what
-/// it knows up front — the upload itself is still checked on the server.
-const _uploadHint = 'Jede Audiodatei · höchstens 500 MiB pro Datei';
-
-/// What the local library takes: the files stay where the user keeps them, which is why
-/// a moved file is only noticed when it is played. A long press puts one into the queue.
-const _localHint =
-    'Audiodateien von diesem Gerät · sie bleiben, wo sie sind, und spielen auch ohne Server · lange drücken für die Warteschlange';
-
 /// The home screen: the app on the left, the greeting and the rows on the right.
 /// Upload, playlists and the queue reach the server; the playlist rows below are the
 /// placeholders from the mock, because there is no data behind them until a playlist is
@@ -465,43 +456,45 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                     ),
-                    Text(
-                      _localHint,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
                     // A song on this device is found by the same field as one on the server, so
                     // the search works on a phone without a server too.
-                    _row([
-                      for (final track in _local.tracks) _localCard(track),
-                    ]),
+                    if (_local.tracks.isEmpty)
+                      Text(
+                        'Noch keine lokalen Songs.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      _row([
+                        for (final track in _local.tracks) _localCard(track),
+                      ]),
                   ],
                   // Local mode has no server to upload to, so only the songs on
                   // this device are shown.
                   if (!_settings.localMode) ...[
                     _section(
-                      'In aktueller Sitzung hinzugefügt',
+                      'Uploads',
                       action: IconButton(
                         tooltip: 'Datei auswählen',
                         onPressed: _picking ? null : _upload,
                         icon: Icon(Icons.add, color: scheme.primary),
                       ),
                     ),
-                    Text(
-                      _uploadHint,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _row([
-                      for (final file in _files.where(
-                        (file) => _matches(_title(file)),
-                      ))
-                        _fileCard(file),
-                    ]),
+                    if (_files.isEmpty)
+                      Text(
+                        'Noch keine Uploads.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      _row([
+                        for (final file in _files.where(
+                          (file) => _matches(_title(file)),
+                        ))
+                          _fileCard(file),
+                      ]),
                   ],
                 ],
               ),
@@ -528,20 +521,34 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: EdgeInsets.fromLTRB(wide ? 12 : 8, 7, wide ? 10 : 7, 7),
         child: Row(
           children: [
-            if (wide) ...[
-              Icon(Icons.chevron_left, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 8),
-              Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 16),
-            ],
             Expanded(
               // The server has no search endpoint, so what is typed here filters the library
               // this page loaded once (see the shortcut in library/data/library_repository.dart).
               child: TextField(
                 controller: _search,
+                textInputAction: TextInputAction.search,
                 onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
+                onSubmitted: (_) {
+                  final results = _results();
+                  if (results.isNotEmpty) {
+                    _play(results.first);
+                    return;
+                  }
+                  final local = _localResults();
+                  if (local.isNotEmpty) _playLocal(local.first);
+                },
+                decoration: InputDecoration(
                   hintText: 'Was möchtest du wiedergeben?',
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Suche leeren',
+                          onPressed: () {
+                            _search.clear();
+                            setState(() {});
+                          },
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
                 ),
               ),
             ),
@@ -593,7 +600,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   gradient: const LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: [accentBright, accent, accentViolet],
+                    colors: [buttonAccent, accentIndigo, accentPlum],
                   ),
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(color: glassBorder),
@@ -623,56 +630,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final theme = Theme.of(context);
     final name = _user?.username;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GlassPill(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: const BoxDecoration(
-                  color: accentBright,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'DEIN MIX',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: accentBright,
-                  letterSpacing: 1.6,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        Text.rich(
+    return Text.rich(
+      TextSpan(
+        text: '${greetingFor(DateTime.now())}, ',
+        style: theme.textTheme.displayLarge,
+        children: [
           TextSpan(
-            text: '${greetingFor(DateTime.now())}, ',
-            style: theme.textTheme.displayLarge,
-            children: [
-              TextSpan(
-                // The session check is still running on the first frames. Local mode has
-                // no account, so there is nobody to name.
-                text: _settings.localMode ? 'du' : (name ?? '…'),
-                style: TextStyle(color: theme.colorScheme.primary),
-              ),
-            ],
+            // The session check is still running on the first frames. Local mode has
+            // no account, so there is nobody to name.
+            text: _settings.localMode ? 'du' : (name ?? '…'),
+            style: TextStyle(color: theme.colorScheme.primary),
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Hier sind deine Highlights für heute.',
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -804,10 +774,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       right: 8,
                       bottom: 8,
                       child: IgnorePointer(
-                        child: GlassPill(
+                        child: Container(
                           padding: const EdgeInsets.all(7),
-                          fill: Colors.black.withValues(alpha: 0.32),
-                          borderColor: glassBorder,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.36),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: glassBorder),
+                          ),
                           child: Icon(
                             Icons.play_arrow_rounded,
                             size: 16,

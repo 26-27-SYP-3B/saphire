@@ -332,7 +332,7 @@ void main() {
     await tester.tap(find.text('Hinzufügen'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Bitte ein Lied aus der Bibliothek'), findsOneWidget);
+    expect(find.text('Wähle ein Lied.'), findsOneWidget);
     // The list and the detail, and nothing else: no request was invented.
     expect(adapter.requests.length, 2);
   });

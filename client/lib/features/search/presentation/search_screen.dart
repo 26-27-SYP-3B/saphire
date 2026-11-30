@@ -226,48 +226,30 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GradientText(
-                          'Suche',
-                          style: theme.textTheme.displaySmall,
-                        ),
-                      ),
-                      GlassPill(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.explore_outlined,
-                              size: 14,
-                              color: accentBright,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'ENTDECKEN',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: accentBright,
-                                letterSpacing: 1.2,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                  GradientText('Suche', style: theme.textTheme.displaySmall),
                   const SizedBox(height: 14),
                   TextField(
                     controller: _search,
                     autofocus: true,
+                    textInputAction: TextInputAction.search,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
+                    onSubmitted: (_) {
+                      final results = _results();
+                      if (results.isNotEmpty) _play(results.first);
+                    },
+                    decoration: InputDecoration(
                       hintText: 'Wonach suchst du?',
-                      prefixIcon: Icon(Icons.search),
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Suche leeren',
+                              onPressed: () {
+                                _search.clear();
+                                setState(() {});
+                              },
+                              icon: const Icon(Icons.close, size: 18),
+                            ),
                     ),
                   ),
                 ],
@@ -296,9 +278,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _start(ThemeData theme) {
-    final hint = _settings.localMode
-        ? 'Durchsuche die Songs auf diesem Gerät.'
-        : 'Durchsuche die Bibliothek und deine lokalen Songs.';
+    const hint = 'Suche nach Titel, Interpret oder Album.';
 
     return Center(
       child: Padding(

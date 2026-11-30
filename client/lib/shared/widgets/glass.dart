@@ -185,7 +185,13 @@ class GlassPanel extends StatelessWidget {
           ),
           child: CustomPaint(
             painter: const _GlassEdgePainter(),
-            child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
+            // Ink needs a Material of its own above the blurred fill. Without it, a row's
+            // ripple is painted on the Scaffold below the BackdropFilter — a faint, clipped-
+            // away glow instead of feedback on the glass.
+            child: Material(
+              type: MaterialType.transparency,
+              child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
+            ),
           ),
         ),
       ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../app/theme.dart';
 import '../../core/storage/session_store.dart';
@@ -125,7 +126,9 @@ class _AppShellState extends State<AppShell> {
               )
             : GlassPanel(
                 radius: 28,
-                blur: 26,
+                // The page is the largest surface and sits under a scrolling list; a softer
+                // blur keeps the glass readable without paying the full 26 px cost per frame.
+                blur: 18,
                 padding: EdgeInsets.zero,
                 child: SizedBox.expand(child: widget.child),
               );
@@ -145,9 +148,12 @@ class _AppShellState extends State<AppShell> {
             onClose: () => setState(() => _queueOpen = false),
           );
 
+          // A short window has no vertical room for the big now-playing card; the queue's
+          // own rows are what the person opened the panel for, so the header steps aside.
+          final showQueueHeader = constraints.maxHeight >= 700;
           final queueColumn = Column(
             children: [
-              NowPlayingHeader(player: widget.player),
+              if (showQueueHeader) NowPlayingHeader(player: widget.player),
               Expanded(child: panel),
             ],
           );
@@ -274,7 +280,19 @@ class _AppShellState extends State<AppShell> {
                                         4,
                                         14,
                                       ),
-                                      child: SaphireLogo(size: 44),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Tooltip(
+                                          message: 'Startseite',
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                            onTap: () => context.go('/home'),
+                                            child: const SaphireLogo(size: 44),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                     Padding(
                                       padding: const EdgeInsets.symmetric(
@@ -378,6 +396,18 @@ class _AppShellState extends State<AppShell> {
           child: CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.space): _togglePlay,
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  setState(() {
+                    _queueOpen = false;
+                    _playerOpen = false;
+                  }),
+              const SingleActivator(
+                LogicalKeyboardKey.keyK,
+                control: true,
+              ): () =>
+                  context.go('/search'),
+              const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+                  context.go('/search'),
             },
             child: body,
           ),

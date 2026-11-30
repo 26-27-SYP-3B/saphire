@@ -739,6 +739,8 @@ class _QueuePanelState extends State<QueuePanel> {
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
               child: Text(
                 _note!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.error,
                 ),
@@ -779,11 +781,22 @@ class _QueuePanelState extends State<QueuePanel> {
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
           child: TextField(
             controller: _query,
+            textInputAction: TextInputAction.search,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'Song suchen',
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: const Icon(Icons.search),
               isDense: true,
+              suffixIcon: _query.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Suche leeren',
+                      onPressed: () {
+                        _query.clear();
+                        setState(() {});
+                      },
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
             ),
           ),
         ),
@@ -861,7 +874,7 @@ class _QueuePanelState extends State<QueuePanel> {
       return Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
         child: Text(
-          'Noch nichts gespielt. Sobald ein Lied zu Ende ist, erscheint es hier.',
+          'Noch nichts gespielt.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
       );
@@ -887,13 +900,6 @@ class _QueuePanelState extends State<QueuePanel> {
           Text(
             'Füge Songs zur Warteschlange hinzu',
             style: theme.textTheme.titleMedium,
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Such oben nach einem Lied, oder öffne eine Playlist.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
           ),
         ],
       ),

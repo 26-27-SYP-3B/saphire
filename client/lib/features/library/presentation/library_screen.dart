@@ -738,10 +738,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       Expanded(
                         child: TextField(
                           controller: _search,
+                          textInputAction: TextInputAction.search,
                           onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             hintText: 'Songs suchen',
-                            prefixIcon: Icon(Icons.search, size: 18),
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            suffixIcon: _search.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Suche leeren',
+                                    onPressed: () {
+                                      _search.clear();
+                                      setState(() {});
+                                    },
+                                    icon: const Icon(Icons.close, size: 18),
+                                  ),
                           ),
                         ),
                       ),
@@ -943,15 +954,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: picked ? scheme.primary : fieldBackground,
-            border: Border.all(color: picked ? scheme.primary : scheme.outline),
+            color: picked ? buttonAccent : fieldBackground,
+            border: Border.all(color: picked ? buttonAccent : scheme.outline),
             borderRadius: BorderRadius.circular(20),
           ),
-          child: Text(
-            key,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: picked ? scheme.onPrimary : scheme.onSurfaceVariant,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (picked) ...[
+                Icon(Icons.check, size: 14, color: scheme.onPrimary),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                key,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: picked ? scheme.onPrimary : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1235,11 +1255,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Widget> _playlistChildren() {
     final local = [for (final playlist in _local.playlists) playlist];
     if (_playlists.isEmpty && local.isEmpty) {
-      return [
-        _emptyMessage(
-          'Noch keine Playlist. Eine Playlist gehört dir, nicht der geteilten Bibliothek.',
-        ),
-      ];
+      return [_emptyMessage('Noch keine Playlist.')];
     }
 
     if (_grid) {
@@ -1584,12 +1600,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (_note == null) ...[
             Text(
               emptyLibrary
-                  ? (_settings.localMode
-                        ? 'Die Bibliothek ist noch leer. Füge auf der Startseite lokale Songs hinzu.'
-                        : 'Die Bibliothek ist noch leer. Lade einen Song hoch, um sie zu füllen.')
+                  ? 'Noch keine Songs.'
                   : filtering
                   ? 'Keine Songs gefunden.'
-                  : 'Keine Songs passen zur Suche.',
+                  : 'Keine Songs gefunden.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

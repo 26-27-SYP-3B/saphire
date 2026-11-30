@@ -11,6 +11,12 @@ const hairline = Color(0xFF23395C);
 const accent = Color(0xFF4F7CFF);
 const accentBright = Color(0xFF63E6FF);
 const accentViolet = Color(0xFFA78BFA);
+
+/// The fill for a button that carries white text. It is one step deeper than [accent] so the
+/// label clears WCAG AA; the brighter accent stays on borders, icons and glows.
+const buttonAccent = Color(0xFF2F55C8);
+const accentIndigo = Color(0xFF3F4FB0);
+const accentPlum = Color(0xFF5B3F9E);
 const bodyText = Color(0xFFF3F7FF);
 const mutedText = Color(0xFF93A6C4);
 const errorText = Color(0xFFFF7A8A);
@@ -45,6 +51,8 @@ ThemeData buildTheme() {
         onPrimary: Colors.white,
         secondary: accentBright,
         onSecondary: const Color(0xFF041018),
+        secondaryContainer: buttonAccent,
+        onSecondaryContainer: Colors.white,
         tertiary: accentViolet,
         onTertiary: const Color(0xFF110A24),
         surface: canvas,
@@ -73,7 +81,6 @@ ThemeData buildTheme() {
     // Every route is drawn on the ambient background from app.dart. A Scaffold that painted its
     // own canvas would hide the light the glass is there to catch.
     scaffoldBackgroundColor: Colors.transparent,
-    canvasColor: Colors.transparent,
     // The system font with tight display weights is the closest to a bespoke music-app face that
     // needs no asset. The letter spacing is what makes a heading read as a masthead rather than
     // body copy.
@@ -142,7 +149,7 @@ ThemeData buildTheme() {
     filledButtonTheme: FilledButtonThemeData(
       style:
           FilledButton.styleFrom(
-            backgroundColor: accent,
+            backgroundColor: buttonAccent,
             foregroundColor: Colors.white,
             minimumSize: const Size(0, 46),
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
@@ -194,7 +201,10 @@ ThemeData buildTheme() {
       ),
       shape: const StadiumBorder(),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      showCheckmark: false,
+      // A checkmark is what makes the library's view switch readable when the fill is only a
+      // translucent tint over the ambient wash.
+      showCheckmark: true,
+      checkmarkColor: Colors.white,
     ),
     dividerTheme: const DividerThemeData(
       color: glassBorderSoft,

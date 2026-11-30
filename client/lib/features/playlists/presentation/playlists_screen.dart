@@ -22,8 +22,7 @@ import '../data/cover_store.dart';
 import '../data/playlist_repository.dart';
 import '../domain/playlist.dart';
 
-const _emptyNote =
-    'Noch keine Playlist. Eine Playlist gehört dir, nicht der geteilten Bibliothek.';
+const _emptyNote = 'Noch keine Playlist.';
 
 /// Playlists: create one in the sheet Spotify uses, put songs in it, start it or shuffle it.
 ///
@@ -93,6 +92,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// because it only names a row in the list the page shows.
   int _song = -1;
   String? _note;
+  bool _noteFailed = false;
   bool _busy = false;
 
   /// The two fields of the sheets. They live on the page, not in the sheet, because the sheet
@@ -166,6 +166,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   }
 
   Future<void> _load() async {
+    _noteFailed = false;
     if (_isLocal) {
       setState(() {
         _note = _local.playlists.isEmpty ? _emptyNote : null;
@@ -191,6 +192,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (error.statusCode == 401) widget.session.clear();
       setState(() {
         _note = error.message;
+        _noteFailed = true;
         _busy = false;
       });
     }
@@ -199,7 +201,12 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       final library = await widget.library.list();
       if (mounted) setState(() => _library = library);
     } on LibraryException catch (error) {
-      if (mounted && _note == null) setState(() => _note = error.message);
+      if (mounted && _note == null) {
+        setState(() {
+          _note = error.message;
+          _noteFailed = true;
+        });
+      }
     }
   }
 
@@ -214,6 +221,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// The create sheet Spotify opens from "+". The cover can be picked before the playlist
   /// exists; it waits in `_newCover` until the create answered with a name or an id.
   Future<void> _createSheet() async {
+    _noteFailed = false;
     _createName.clear();
     Uint8List? cover;
     String? error;
@@ -358,6 +366,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         _note = stored
             ? 'Playlist „${created.name}“ angelegt.'
             : 'Playlist „${created.name}“ angelegt. Das Bild konnte nicht gespeichert werden.';
+        _noteFailed = !stored;
       });
       return null;
     }
@@ -378,6 +387,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         _note = stored
             ? 'Playlist „${created.name}“ angelegt.'
             : 'Playlist „${created.name}“ angelegt. Das Bild konnte nicht gespeichert werden.';
+        _noteFailed = !stored;
       });
       return null;
     } on PlaylistException catch (error) {
@@ -424,10 +434,14 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// A picked image is kept under `key`; the playlist that is still being created has no
   /// key yet, so its image waits in `_newCover` until the create answers.
   Future<void> _pickCover(String? key) async {
+    _noteFailed = false;
     final picked = await _pickCoverImage();
     if (!mounted) return;
     if (picked.error != null) {
-      setState(() => _note = picked.error);
+      setState(() {
+        _note = picked.error;
+        _noteFailed = true;
+      });
       return;
     }
     final cover = picked.cover;
@@ -443,9 +457,10 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
 
     final stored = await _covers.save(key, cover);
     if (!mounted) return;
-    setState(
-      () => _note = stored ? null : 'Das Bild konnte nicht gespeichert werden. Es bleibt nur bis zum Neustart sichtbar.',
-    );
+    setState(() {
+      _note = stored ? null : 'Das Bild konnte nicht gespeichert werden. Es bleibt nur bis zum Neustart sichtbar.';
+      _noteFailed = !stored;
+    });
   }
 
   // The list on the left shows how many songs a playlist has. Adding or removing one here
@@ -466,6 +481,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   }
 
   Future<void> _open(Playlist playlist) async {
+    _noteFailed = false;
     setState(() => _busy = true);
     try {
       final detail = await widget.playlists.get(playlist.id);
@@ -481,12 +497,14 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (!mounted) return;
       setState(() {
         _note = error.message;
+        _noteFailed = true;
         _busy = false;
       });
     }
   }
 
   void _openLocal(LocalPlaylist playlist) {
+    _noteFailed = false;
     setState(() {
       _selectedLocal = playlist;
       _selected = null;
@@ -496,13 +514,13 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   }
 
   Future<void> _addSong() async {
+    _noteFailed = false;
     final index = _song;
     if (index < 0 || index >= _songTitles.length) {
-      setState(
-        () => _note = _isLocal
-            ? 'Bitte ein Lied aus der lokalen Bibliothek wählen.'
-            : 'Bitte ein Lied aus der Bibliothek wählen.',
-      );
+      setState(() {
+        _note = 'Wähle ein Lied.';
+        _noteFailed = true;
+      });
       return;
     }
     await _addSongAt(index);
@@ -511,6 +529,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// Adds the song at [index] of the picker list to the open playlist. Shared by the compact
   /// dropdown and the "Songs hinzufügen" sheet, so both write the same positions.
   Future<void> _addSongAt(int index) async {
+    _noteFailed = false;
     if (index < 0 || index >= _songTitles.length) return;
 
     if (_isLocal) {
@@ -549,12 +568,14 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (!mounted) return;
       setState(() {
         _note = error.message;
+        _noteFailed = true;
         _busy = false;
       });
     }
   }
 
   Future<void> _removeSong(int position) async {
+    _noteFailed = false;
     if (_isLocal) {
       final playlist = _selectedLocal;
       if (playlist == null ||
@@ -603,6 +624,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (!mounted) return;
       setState(() {
         _note = error.message;
+        _noteFailed = true;
         _busy = false;
       });
     }
@@ -613,6 +635,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   Future<void> _queueSong(
     ({int position, String title, int trackId}) song,
   ) async {
+    _noteFailed = false;
     if (_isLocal) {
       final tracks = [
         for (final track in _local.tracks)
@@ -640,6 +663,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (!mounted) return;
       setState(() {
         _note = error.message;
+        _noteFailed = true;
         _busy = false;
       });
     }
@@ -650,13 +674,17 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   Future<void> _copySongTo(
     ({int position, String title, int trackId}) song,
   ) async {
+    _noteFailed = false;
     if (_isLocal) {
       final targets = [
         for (final playlist in _local.playlists)
           if (playlist.name != _selectedLocal?.name) playlist,
       ];
       if (targets.isEmpty) {
-        setState(() => _note = 'Es gibt keine andere Playlist.');
+        setState(() {
+          _note = 'Es gibt keine andere Playlist.';
+          _noteFailed = true;
+        });
         return;
       }
       final picked = await _pickPlaylist(
@@ -679,7 +707,10 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         if (playlist.id != _selected?.playlist.id) playlist,
     ];
     if (targets.isEmpty) {
-      setState(() => _note = 'Es gibt keine andere Playlist.');
+      setState(() {
+        _note = 'Es gibt keine andere Playlist.';
+        _noteFailed = true;
+      });
       return;
     }
     final picked = await _pickPlaylist([
@@ -701,6 +732,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (!mounted) return;
       setState(() {
         _note = error.message;
+        _noteFailed = true;
         _busy = false;
       });
     }
@@ -824,11 +856,15 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   }
 
   Future<void> _start({bool shuffle = false}) async {
+    _noteFailed = false;
     if (_isLocal) {
       final playlist = _selectedLocal;
       if (playlist == null) return;
       if (playlist.songs.isEmpty) {
-        setState(() => _note = 'Diese Playlist hat noch keine Lieder.');
+        setState(() {
+          _note = 'Diese Playlist hat noch keine Lieder.';
+          _noteFailed = true;
+        });
         return;
       }
 
@@ -849,6 +885,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             PlaybackException(:final message) => message,
             _ => 'Die Playlist konnte nicht gestartet werden: $error',
           };
+          _noteFailed = true;
           _busy = false;
         });
       }
@@ -858,7 +895,10 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     final detail = _selected;
     if (detail == null) return;
     if (detail.songs.isEmpty) {
-      setState(() => _note = 'Diese Playlist hat noch keine Lieder.');
+      setState(() {
+        _note = 'Diese Playlist hat noch keine Lieder.';
+        _noteFailed = true;
+      });
       return;
     }
 
@@ -875,36 +915,29 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       setState(() => _note = null);
     } on QueueException catch (error) {
       if (!mounted) return;
-      setState(() => _note = error.message);
+      setState(() {
+        _note = error.message;
+        _noteFailed = true;
+      });
     } catch (error) {
       if (!mounted) return;
-      setState(
-        () => _note = switch (error) {
+      setState(() {
+        _note = switch (error) {
           PlaybackException(:final message) => message,
           _ => 'Das Lied konnte nicht gespielt werden: $error',
-        },
-      );
+        };
+        _noteFailed = true;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// A sentence the page just produced. Success is a quiet line; a refusal keeps the error
-  /// colour, so a red line never means "that worked".
-  Color _noteColor(ThemeData theme) {
-    final text = _note ?? '';
-    final success =
-        text.contains('angelegt') ||
-        text.contains('hinzugefügt') ||
-        text.contains('eingefügt') ||
-        text.contains('entfernt') ||
-        text.contains('gelegt') ||
-        text.contains('gestartet') ||
-        text.contains('startet');
-    return success
-        ? theme.colorScheme.onSurfaceVariant
-        : theme.colorScheme.error;
-  }
+  /// A sentence the page just produced. The flag travels with the message, so success is a
+  /// quiet line and a refusal keeps the error colour without guessing from the wording.
+  Color _noteColor(ThemeData theme) => _noteFailed
+      ? theme.colorScheme.error
+      : theme.colorScheme.onSurfaceVariant;
 
   @override
   Widget build(BuildContext context) {
@@ -1074,10 +1107,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     if (name == null) {
       return Align(
         alignment: Alignment.topLeft,
-        child: Text(
-          'Eine Playlist auswählen, um ihre Songs zu sehen.',
-          style: theme.textTheme.bodyMedium,
-        ),
+        child: Text('Wähle eine Playlist.', style: theme.textTheme.bodyMedium),
       );
     }
 
@@ -1170,16 +1200,9 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             Expanded(
               child: DropdownButton<int>(
                 isExpanded: true,
+                dropdownColor: elevated,
                 value: _song >= 0 && _song < titles.length ? _song : null,
-                hint: Text(
-                  titles.isEmpty
-                      ? (_isLocal
-                            ? 'Keine Lieder auf dem Gerät'
-                            : 'Die Bibliothek ist leer')
-                      : (_isLocal
-                            ? 'Lied aus der lokalen Bibliothek wählen'
-                            : 'Lied aus der Bibliothek wählen'),
-                ),
+                hint: Text(titles.isEmpty ? 'Keine Songs' : 'Lied wählen'),
                 items: [
                   for (var i = 0; i < titles.length; i++)
                     DropdownMenuItem(
@@ -1203,10 +1226,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         if (songs.isEmpty)
           Align(
             alignment: Alignment.topLeft,
-            child: Text(
-              'Noch keine Songs. Oben ein Lied wählen und hinzufügen.',
-              style: theme.textTheme.bodyMedium,
-            ),
+            child: Text('Noch keine Songs.', style: theme.textTheme.bodyMedium),
           )
         else
           for (var index = 0; index < songs.length; index++)
