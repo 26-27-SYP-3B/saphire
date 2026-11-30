@@ -464,14 +464,23 @@ class QueuePlayer {
   }
 
   /// Jumps by a number of seconds from where the song is now. This is what the ten-second
-  /// buttons on a phone do. A forward jump that would land past the end starts the next song
-  /// instead of stopping at the last second, because there is nothing left to hear here.
+  /// buttons in the desktop player bar do. A forward jump that would land past the end starts
+  /// the next song instead of stopping at the last second, because there is nothing left to
+  /// hear here. At the end of the last song there is no next row, so the jump clamps to the
+  /// end and lets the song finish there instead of stopping it through next().
   Future<void> skip(Duration by) async {
     final total = player.duration;
     if (by > Duration.zero &&
         total > Duration.zero &&
         player.position + by > total) {
-      await next();
+      final hasNext = _localIndex >= 0
+          ? _localIndex + 1 < _local.length
+          : queue.index + 1 < queue.length;
+      if (hasNext) {
+        await next();
+      } else {
+        await seek(total);
+      }
       return;
     }
     await seek(player.position + by);

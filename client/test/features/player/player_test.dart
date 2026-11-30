@@ -590,6 +590,44 @@ void main() {
     expect(fake.opened.last, '$apiBaseUrl/api/music/4');
   });
 
+  // The last song has no next row. The jump must not stop the player with seconds left; it
+  // goes to the end and lets the song finish there.
+  test('a forward jump past the last song goes to its end', () async {
+    final fake = FakePlayer();
+    addTearDown(fake.dispose);
+    final queue = PlaybackQueue();
+    queue.fill([QueueEntry(position: 1, trackId: 8, title: 'a')]);
+    final player = QueuePlayer(queue: queue, player: fake, session: loggedIn());
+    addTearDown(player.dispose);
+
+    await player.playCurrent();
+    fake.length(const Duration(seconds: 30));
+    fake.at(const Duration(seconds: 25));
+
+    await player.skip(const Duration(seconds: 10));
+    expect(fake.sought.last, const Duration(seconds: 30));
+    expect(queue.current?.trackId, 8);
+    expect(fake.stopped, isEmpty);
+  });
+
+  // The same guard has to hold when the song is a file on this device, not a server row.
+  test('a forward jump past the last local song goes to its end', () async {
+    final fake = FakePlayer();
+    addTearDown(fake.dispose);
+    final player = QueuePlayer(queue: PlaybackQueue(), player: fake, session: SessionStore());
+    addTearDown(player.dispose);
+
+    final track = LocalTrack(title: 'a.mp3', bytes: Uint8List.fromList([0xFF, 0xFB]));
+    await player.playLocalQueue([track]);
+    fake.length(const Duration(seconds: 30));
+    fake.at(const Duration(seconds: 25));
+
+    await player.skip(const Duration(seconds: 10));
+    expect(fake.sought.last, const Duration(seconds: 30));
+    expect(player.localTitle, 'a.mp3');
+    expect(fake.stopped, isEmpty);
+  });
+
   // Exactly ten seconds left is not "less than ten": the jump lands on the end of the song,
   // and the player's own "completed" moves on.
   test('a jump that lands on the end stays in the song', () async {
