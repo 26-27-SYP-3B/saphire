@@ -73,7 +73,7 @@ class NavBar extends StatelessWidget {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             padding: vertical
-                ? const EdgeInsets.fromLTRB(12, 10, 12, 10)
+                ? const EdgeInsets.fromLTRB(11, 10, 11, 10)
                 : const EdgeInsets.symmetric(horizontal: 8, vertical: 13),
             decoration: BoxDecoration(
               borderRadius: radius,

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../app/theme.dart';
 import '../../shared/widgets/glass.dart';
 import '../../shared/widgets/saphire_logo.dart';
 
@@ -53,6 +52,14 @@ class AuthPage extends StatelessWidget {
       body: SafeArea(
         child: Column(
           children: [
+            // The same corner as every other page: the brand does not jump between routes.
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SaphireLogo(size: 44),
+              ),
+            ),
             Expanded(
               child: Center(
                 child: SingleChildScrollView(
@@ -73,20 +80,6 @@ class AuthPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  const _LogoGlow(size: 54),
-                                  const SizedBox(width: 14),
-                                  Text(
-                                    'SAPHIRE',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: accentBright,
-                                      letterSpacing: 4,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 22),
                               Text(title, style: theme.textTheme.displaySmall),
                               const SizedBox(height: 22),
                               Form(
@@ -172,41 +165,6 @@ class AuthPage extends StatelessWidget {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// The logo with a cold halo behind it, so the brand mark reads as a lit object on the glass.
-class _LogoGlow extends StatelessWidget {
-  const _LogoGlow({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  accent.withValues(alpha: 0.38),
-                  accentViolet.withValues(alpha: 0.16),
-                  Colors.transparent,
-                ],
-                stops: const [0, 0.55, 1],
-              ),
-            ),
-            child: SizedBox(width: size, height: size),
-          ),
-          SaphireLogo(size: size * 0.78),
-        ],
       ),
     );
   }

@@ -281,6 +281,17 @@ class _AppShellState extends State<AppShell> {
           body: SafeArea(
             child: Column(
               children: [
+                // The phone has no sidebar to hold the logo, so the same corner sits above
+                // the page. The full-screen player keeps the whole page to itself, and a
+                // window too short for its pages drops the logo instead of overflowing them.
+                if (!wide && !fullscreen && constraints.maxHeight >= 300)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SaphireLogo(size: 44),
+                    ),
+                  ),
                 if (wide)
                   Expanded(
                     child: Row(
@@ -288,61 +299,74 @@ class _AppShellState extends State<AppShell> {
                       children: [
                         SizedBox(
                           width: _sidebarWidth,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 12, 0, 8),
-                            child: GlassPanel(
-                              radius: 28,
-                              blur: 26,
-                              padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        4,
-                                        2,
-                                        4,
-                                        14,
-                                      ),
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: Tooltip(
-                                          message: 'Startseite',
-                                          child: InkWell(
-                                            borderRadius: BorderRadius.circular(
-                                              12,
-                                            ),
-                                            onTap: () => context.go('/home'),
-                                            child: const SizedBox(
-                                              width: 48,
-                                              height: 48,
-                                              child: Center(
-                                                child: SaphireLogo(size: 44),
-                                              ),
-                                            ),
-                                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // The logo is the fixed corner of the frame; the glass list
+                              // below scrolls under it.
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  16,
+                                  0,
+                                ),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Tooltip(
+                                    message: 'Startseite',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(12),
+                                      onTap: () => context.go('/home'),
+                                      child: const SizedBox(
+                                        width: 48,
+                                        height: 48,
+                                        child: Align(
+                                          alignment: Alignment.topLeft,
+                                          child: SaphireLogo(size: 44),
                                         ),
                                       ),
                                     ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                      ),
-                                      child: NavBar(selected: widget.selected),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    LibrarySidebar(
-                                      playlists: widget.sidebarPlaylists,
-                                      localLibrary: localLibrary,
-                                      localMode: widget.localMode,
-                                    ),
-                                    ?widget.sidebarExtra,
-                                  ],
+                                  ),
                                 ),
                               ),
-                            ),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    0,
+                                    8,
+                                    0,
+                                    8,
+                                  ),
+                                  child: GlassPanel(
+                                    radius: 24,
+                                    blur: 24,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      0,
+                                      8,
+                                      0,
+                                      8,
+                                    ),
+                                    child: SingleChildScrollView(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          NavBar(selected: widget.selected),
+                                          const SizedBox(height: 6),
+                                          LibrarySidebar(
+                                            playlists: widget.sidebarPlaylists,
+                                            localLibrary: localLibrary,
+                                            localMode: widget.localMode,
+                                          ),
+                                          ?widget.sidebarExtra,
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         // The sidebar is as wide as the person makes it; this is the grip that

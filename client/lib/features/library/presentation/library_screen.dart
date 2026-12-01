@@ -657,6 +657,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // A phone keeps only the view chips above the list; the sort is a menu-shaped control on
     // Spotify's phone library too, and the chips would push the first songs below the fold.
     final phone = MediaQuery.sizeOf(context).width < 600;
+    final countLabel = !_loading && shownTotal > 0
+        ? (songsView
+              ? (!filtering && !searching
+                    ? '$shownTotal Songs'
+                    : '${rows.length} von $shownTotal Songs passen '
+                          '${filtering && searching
+                              ? 'zu Suche und Filter'
+                              : filtering
+                              ? 'zu den Filtern'
+                              : 'zur Suche'}')
+              : _view == LibraryView.playlists
+              ? '${_playlists.length + _local.playlists.length} Playlists'
+              : '${_groups(_view).length} ${_view == LibraryView.albums ? 'Alben' : 'Künstler*innen'}')
+        : null;
 
     return AppShell(
       selected: '/library',
@@ -679,38 +693,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: EdgeInsets.fromLTRB(24, phone ? 8 : 16, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 4 : 16, 24, 0),
                   child: Row(
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            GradientText(
-                              'Bibliothek',
-                              style: theme.textTheme.displaySmall,
-                            ),
-                            const SizedBox(height: 4),
-                            if (!_loading && shownTotal > 0)
-                              Text(
-                                songsView
-                                    ? (!filtering && !searching
-                                          ? '$shownTotal Songs'
-                                          : '${rows.length} von $shownTotal Songs passen '
-                                                '${filtering && searching
-                                                    ? 'zu Suche und Filter'
-                                                    : filtering
-                                                    ? 'zu den Filtern'
-                                                    : 'zur Suche'}')
-                                    : _view == LibraryView.playlists
-                                    ? '${_playlists.length + _local.playlists.length} Playlists'
-                                    : '${_groups(_view).length} ${_view == LibraryView.albums ? 'Alben' : 'Künstler*innen'}',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                        child: phone
+                            ? Row(
+                                children: [
+                                  Flexible(
+                                    flex: 3,
+                                    child: Text(
+                                      'Bibliothek',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.headlineMedium,
+                                    ),
+                                  ),
+                                  if (countLabel != null) ...[
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      flex: 2,
+                                      child: Text(
+                                        countLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  GradientText(
+                                    'Bibliothek',
+                                    style: theme.textTheme.displaySmall,
+                                  ),
+                                  if (countLabel != null) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      countLabel,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                          ],
-                        ),
                       ),
                       if (!_settings.localMode &&
                           MediaQuery.sizeOf(context).width >= 600)
@@ -732,7 +766,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(24, phone ? 8 : 16, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 4 : 16, 24, 0),
                   child: Row(
                     children: [
                       Expanded(
@@ -742,6 +776,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             hintText: 'Songs suchen',
+                            isDense: true,
                             prefixIcon: const Icon(Icons.search, size: 18),
                             suffixIcon: _search.text.isEmpty
                                 ? null
@@ -789,7 +824,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(24, phone ? 6 : 12, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 4 : 12, 24, 0),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -806,7 +841,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 if (songsView && _filters.isNotEmpty)
                   Padding(
-                    padding: EdgeInsets.fromLTRB(24, phone ? 4 : 10, 24, 0),
+                    padding: EdgeInsets.fromLTRB(24, phone ? 2 : 10, 24, 0),
                     child: Wrap(
                       spacing: 8,
                       runSpacing: 8,

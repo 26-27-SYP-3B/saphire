@@ -16,8 +16,10 @@ import 'package:saphire_client/features/library/data/local_library.dart';
 import 'package:saphire_client/features/library/presentation/library_screen.dart';
 import 'package:saphire_client/features/player/domain/player.dart';
 import 'package:saphire_client/features/upload/data/upload_repository.dart';
+import 'package:saphire_client/shared/widgets/library_sidebar.dart';
 import 'package:saphire_client/shared/widgets/nav_bar.dart';
 import 'package:saphire_client/shared/widgets/player_bar.dart';
+import 'package:saphire_client/shared/widgets/saphire_logo.dart';
 
 import '../../support/fake_player.dart';
 import '../../support/stub_adapter.dart';
@@ -146,6 +148,80 @@ void main() {
 
     expect(find.textContaining('Guten'), findsOneWidget);
     expect(find.textContaining('lukas'), findsOneWidget);
+  });
+
+  // The logo is the one fixed point of the frame: it stays in the top-left corner on a
+  // desktop and on a phone, and the scrolling sidebar moves below it instead of past it.
+  testWidgets('the logo keeps its top-left corner on desktop and phone', (
+    tester,
+  ) async {
+    await openHome(tester);
+
+    final logo = find.byType(SaphireLogo);
+    expect(logo, findsOneWidget);
+    expect(tester.getRect(logo).topLeft, const Offset(16, 16));
+    expect(
+      find.ancestor(of: logo, matching: find.byType(SingleChildScrollView)),
+      findsNothing,
+    );
+
+    tester.view
+      ..physicalSize = const Size(420, 900)
+      ..devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    expect(logo, findsOneWidget);
+    expect(tester.getRect(logo).topLeft, const Offset(16, 16));
+    expect(tester.takeException(), isNull);
+
+    // A window shorter than a page can use drops the logo rather than pushing the page over.
+    tester.view
+      ..physicalSize = const Size(700, 240)
+      ..devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    expect(logo, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  // The sidebar is one column: navigation, library heading and chips start on the same
+  // left edge, and the plus ends on the right content edge. A resize must not change that.
+  testWidgets('the sidebar rows and chips share one left edge', (tester) async {
+    await openHome(tester);
+
+    Rect rect(Finder finder) => tester.getRect(finder);
+    final sidebar = find.byType(LibrarySidebar);
+    final home = find.byIcon(Icons.home_filled);
+    final search = find.byIcon(Icons.search);
+    final library = find.byIcon(Icons.library_books);
+    final chip = find
+        .ancestor(
+          of: find.text('Playlists'),
+          matching: find.byType(InkWell),
+        )
+        .first;
+    final add = find.descendant(
+      of: sidebar,
+      matching: find.byIcon(Icons.add),
+    );
+
+    void edges() {
+      expect(rect(home).left, 12);
+      expect(rect(search).left, 12);
+      expect(rect(library).left, 12);
+      expect(rect(chip).left, 12);
+      expect(rect(find.text('Noch keine Playlists.')).left, 12);
+      expect(rect(add).right, rect(sidebar).right - 12);
+    }
+
+    edges();
+
+    tester.view
+      ..physicalSize = const Size(1200, 900)
+      ..devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    edges();
   });
 
   testWidgets('an uploaded song shows up on the page', (tester) async {

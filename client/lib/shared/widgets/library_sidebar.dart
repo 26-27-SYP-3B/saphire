@@ -58,7 +58,7 @@ class LibrarySidebar extends StatelessWidget {
       for (final playlist in playlists)
         ListTile(
           dense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          contentPadding: const EdgeInsets.only(right: 10),
           leading: const TrackArt(size: 38, icon: Icons.queue_music),
           title: Text(
             playlist.name,
@@ -71,7 +71,7 @@ class LibrarySidebar extends StatelessWidget {
       for (final playlist in localPlaylists)
         ListTile(
           dense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          contentPadding: const EdgeInsets.only(right: 10),
           leading: const TrackArt(size: 38, icon: Icons.queue_music),
           title: Text(
             playlist.name,
@@ -123,11 +123,25 @@ class LibrarySidebar extends StatelessWidget {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: 'Playlist erstellen',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _go(context, '/playlists?create=1'),
-                icon: const Icon(Icons.add, color: mutedText),
+              // The plus sits on the content edge, not on the padding an IconButton keeps
+              // around its icon.
+              Tooltip(
+                message: 'Playlist erstellen',
+                child: Semantics(
+                  button: true,
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: InkWell(
+                      onTap: () => _go(context, '/playlists?create=1'),
+                      borderRadius: BorderRadius.circular(20),
+                      child: const Align(
+                        alignment: Alignment.centerRight,
+                        child: Icon(Icons.add, color: mutedText),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -143,7 +157,7 @@ class LibrarySidebar extends StatelessWidget {
           const SizedBox(height: 6),
           if (rows.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(vertical: 10),
               child: Text(
                 'Noch keine Playlists.',
                 style: theme.textTheme.bodySmall?.copyWith(

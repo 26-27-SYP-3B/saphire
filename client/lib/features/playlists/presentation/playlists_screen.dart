@@ -996,10 +996,15 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                   // A phone has no room for two panes: the list goes above the detail, so
                   // the detail's own row keeps its width.
                   if (constraints.maxWidth < 640) {
+                    // A short window (a phone turned landscape, or the logo row above a
+                    // small page) must shrink the list instead of overflowing the column.
+                    final listHeight = (constraints.maxHeight * 0.4)
+                        .clamp(0.0, 180.0)
+                        .toDouble();
                     return Column(
                       children: [
-                        SizedBox(height: 136, child: _list()),
-                        const SizedBox(height: 12),
+                        SizedBox(height: listHeight, child: _list()),
+                        const SizedBox(height: 16),
                         Expanded(child: _detail(theme)),
                       ],
                     );

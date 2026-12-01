@@ -582,7 +582,23 @@ void main() {
     await tester.tap(find.text('Favoriten').last);
     await tester.pumpAndSettle();
 
+    // The logo takes the top corner, so the detail pane starts lower and its first song is
+    // reached by scrolling instead of fitting beside the list.
+    await tester.drag(find.byType(ListView).last, const Offset(0, -240));
+    await tester.pumpAndSettle();
+
     expect(find.text('Technogal.mp3'), findsWidgets);
+
+    // A short window shrinks the list pane instead of overflowing the page.
+    tester.view
+      ..physicalSize = const Size(500, 500)
+      ..devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    final listHeight = tester.getSize(find.byType(ListView).first).height;
+    expect(listHeight, lessThan(180));
+    expect(listHeight, greaterThan(40));
+
     // An overflow would be reported here instead of only showing stripes in the app.
     expect(tester.takeException(), isNull);
   });
