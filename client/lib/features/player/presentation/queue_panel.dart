@@ -966,33 +966,26 @@ class _QueuePanelState extends State<QueuePanel> {
   /// shortcut: no cover per song. Upgrade: a cover on the library row, then the tile can show it.
   Widget _content(QueueEntry entry, {bool dropOn = false}) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final current = entry == widget.queue.current;
     final inList = widget.queue.entries.contains(entry);
 
     return InkWell(
       onTap: _busy ? null : () => _open(entry),
       child: Container(
-        decoration: current
-            ? BoxDecoration(
-                color: accent.withValues(alpha: 0.14),
-                border: Border.all(color: accent.withValues(alpha: 0.55)),
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: accent.withValues(alpha: 0.12),
-                    blurRadius: 20,
-                    spreadRadius: -6,
-                  ),
-                ],
-              )
-            : (dropOn
-                  ? BoxDecoration(
-                      border: Border.all(color: accentBright),
-                      borderRadius: BorderRadius.circular(14),
-                    )
-                  : null),
-        padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: current ? t.bgRaised : (dropOn ? t.bgHover : null),
+          border: Border(
+            left: BorderSide(
+              // The current song and the row under a dragged one both need a marker; a bare
+              // hover colour is too quiet to show where the drop will land.
+              color: current || dropOn ? t.accent : Colors.transparent,
+              width: 2,
+            ),
+            bottom: BorderSide(color: t.border),
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
         child: Row(
           children: [
             TrackArt(cover: entry.cover, size: 44),
@@ -1012,7 +1005,7 @@ class _QueuePanelState extends State<QueuePanel> {
                         ? unknownArtist
                         : entry.artist.trim(),
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                      color: t.textMuted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1028,7 +1021,7 @@ class _QueuePanelState extends State<QueuePanel> {
                                     : (_origin() ?? 'die Warteschlange'))
                               : 'Zuletzt gespielt'),
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: current ? scheme.primary : scheme.onSurfaceVariant,
+                      color: current ? t.accentText : t.textMuted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1038,9 +1031,7 @@ class _QueuePanelState extends State<QueuePanel> {
             ),
             Text(
               formatDurationMs(entry.durationMs),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: theme.textTheme.labelSmall?.copyWith(color: t.textMuted),
             ),
             const SizedBox(width: 6),
             // The grip is the handle: hold it and move the row. On a phone that is the long
@@ -1059,7 +1050,8 @@ class _QueuePanelState extends State<QueuePanel> {
     );
   }
 
-  Widget _feedback() => const Icon(Icons.drag_handle, color: bodyText);
+  Widget _feedback() =>
+      Icon(Icons.drag_handle, color: DreamTokens.of(context).text);
 
   Widget _menu(QueueEntry entry) {
     // The value is the place in the list of the caller's playlists — the same shape in both

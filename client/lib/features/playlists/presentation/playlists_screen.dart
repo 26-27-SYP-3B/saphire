@@ -9,7 +9,7 @@ import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_image.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
-import '../../../shared/widgets/glass.dart';
+import '../../../shared/widgets/dream.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/data/local_library.dart';
@@ -960,12 +960,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: GradientText(
-                    'Playlists',
-                    style: theme.textTheme.displaySmall,
-                  ),
-                ),
+                Expanded(child: DreamTitle('Playlists')),
                 if (phone)
                   IconButton.filled(
                     tooltip: 'Playlist erstellen',
@@ -1014,18 +1009,16 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                     children: [
                       SizedBox(
                         width: 300,
-                        child: GlassPanel(
-                          radius: 24,
-                          blur: 20,
+                        child: DreamCard(
+                          radius: 16,
                           padding: const EdgeInsets.all(8),
                           child: _list(),
                         ),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
-                        child: GlassPanel(
-                          radius: 24,
-                          blur: 20,
+                        child: DreamCard(
+                          radius: 16,
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
                           child: _detail(theme),
                         ),
@@ -1136,17 +1129,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'PLAYLIST',
-                style: theme.textTheme.labelSmall?.copyWith(letterSpacing: 1.2),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                name,
-                style: theme.textTheme.displaySmall,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+              DreamTitle(name),
               const SizedBox(height: 6),
               Text(
                 '${songs.length} Songs',
@@ -1204,7 +1187,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             Expanded(
               child: DropdownButton<int>(
                 isExpanded: true,
-                dropdownColor: elevated,
+                dropdownColor: DreamTokens.of(context).surface,
                 value: _song >= 0 && _song < titles.length ? _song : null,
                 hint: Text(titles.isEmpty ? 'Keine Songs' : 'Lied wählen'),
                 items: [
@@ -1326,7 +1309,7 @@ class _Cover extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             color: scheme.surfaceContainer,
-            border: Border.all(color: glassBorderSoft),
+            border: Border.all(color: DreamTokens.of(context).border),
             borderRadius: BorderRadius.circular(radius),
           ),
           child: cover == null

@@ -1,312 +1,425 @@
 import 'package:flutter/material.dart';
 
-/// Saphire's glass palette: deep ink, electric azure, and a cold cyan light. The names are the
-/// ones the app already used, so a screen keeps asking the theme for a colour instead of mixing
-/// its own. The glass tokens are the translucent layers the panels are built from.
-const canvas = Color(0xFF030711);
-const fieldBackground = Color(0xFF0A1428);
-const elevated = Color(0xFF101D36);
-const hover = Color(0xFF172A4A);
-const hairline = Color(0xFF23395C);
-const accent = Color(0xFF4F7CFF);
-const accentBright = Color(0xFF63E6FF);
-const accentViolet = Color(0xFFA78BFA);
+/// The dreamUI palette: warm paper, ink, and one terracotta accent. The names are the tokens
+/// from the house style; every widget reads them from [DreamTokens] so light and dark stay in
+/// step.
+class DreamTokens extends ThemeExtension<DreamTokens> {
+  const DreamTokens({
+    required this.bg,
+    required this.bgSubtle,
+    required this.bgRaised,
+    required this.bgHover,
+    required this.surface,
+    required this.text,
+    required this.textMuted,
+    required this.border,
+    required this.accent,
+    required this.accentHover,
+    required this.accentButton,
+    required this.accentText,
+    required this.onAccent,
+    required this.success,
+    required this.warning,
+    required this.danger,
+    required this.shadowSoft,
+    required this.shadowPop,
+  });
 
-/// The fill for a button that carries white text. It is one step deeper than [accent] so the
-/// label clears WCAG AA; the brighter accent stays on borders, icons and glows.
-const buttonAccent = Color(0xFF2F55C8);
-const accentIndigo = Color(0xFF3F4FB0);
-const accentPlum = Color(0xFF5B3F9E);
-const bodyText = Color(0xFFF3F7FF);
-const mutedText = Color(0xFF93A6C4);
-const errorText = Color(0xFFFF7A8A);
+  final Color bg;
+  final Color bgSubtle;
+  final Color bgRaised;
+  final Color bgHover;
+  final Color surface;
+  final Color text;
+  final Color textMuted;
+  final Color border;
+  final Color accent;
+  final Color accentHover;
 
-/// The translucent layers every glass panel is made from. A fill is white at a low alpha so the
-/// ambient background shows through it; a border is the thin light edge that makes glass read as
-/// a surface instead of a flat block.
-const glassFill = Color(0x1AFFFFFF);
-const glassFillStrong = Color(0x2BFFFFFF);
-const glassBorder = Color(0x40FFFFFF);
-const glassBorderSoft = Color(0x24FFFFFF);
+  /// The terracotta used behind white text on a filled button. It is a little deeper than
+  /// [accent] so the label clears AA contrast.
+  final Color accentButton;
+  final Color accentText;
+  final Color onAccent;
+  final Color success;
+  final Color warning;
+  final Color danger;
+  final Color shadowSoft;
+  final Color shadowPop;
 
-/// The ambient wash behind the app. It is darker than the glass, so a panel has something to
-/// blur and a border has something to catch.
-const ambientTop = Color(0xFF081731);
-const ambientBottom = Color(0xFF030711);
+  static const light = DreamTokens(
+    bg: Color(0xFFFAF9F5),
+    bgSubtle: Color(0xFFF5F4EE),
+    bgRaised: Color(0xFFF0EEE6),
+    bgHover: Color(0xFFEFEDE4),
+    surface: Color(0xFFFFFFFF),
+    text: Color(0xFF1F1E1D),
+    textMuted: Color(0xFF73726C),
+    border: Color(0xFFE8E6DC),
+    accent: Color(0xFFD97757),
+    accentHover: Color(0xFFC6613F),
+    accentButton: Color(0xFFB85C3F),
+    accentText: Color(0xFFA84A2E),
+    onAccent: Colors.white,
+    success: Color(0xFF4F7A5A),
+    warning: Color(0xFFB7791F),
+    danger: Color(0xFFB9402F),
+    shadowSoft: Color(0x0F000000),
+    shadowPop: Color(0x1A000000),
+  );
 
-/// The player keeps the same family as the page, one layer stronger, because it floats over the
-/// content while a song plays.
-const playerCard = Color(0xE60A1428);
-const playerCardBorder = glassBorder;
-const playerAccent = accentBright;
-const playerBarMuted = Color(0xFF2C4166);
+  static const dark = DreamTokens(
+    bg: Color(0xFF262624),
+    bgSubtle: Color(0xFF1F1E1D),
+    bgRaised: Color(0xFF30302E),
+    bgHover: Color(0xFF2E2E2B),
+    surface: Color(0xFF30302E),
+    text: Color(0xFFECEBE4),
+    textMuted: Color(0xFF9C9A92),
+    border: Color(0xFF3A3A37),
+    accent: Color(0xFFD97757),
+    accentHover: Color(0xFFE08A6A),
+    accentButton: Color(0xFFB85C3F),
+    accentText: Color(0xFFE08A6A),
+    onAccent: Colors.white,
+    success: Color(0xFF7FB48B),
+    warning: Color(0xFFD9A441),
+    danger: Color(0xFFE5766A),
+    shadowSoft: Color(0x1F000000),
+    shadowPop: Color(0x38000000),
+  );
 
-ThemeData buildTheme() {
-  final colorScheme =
-      ColorScheme.fromSeed(
-        seedColor: accent,
-        brightness: Brightness.dark,
-      ).copyWith(
-        primary: accent,
-        onPrimary: Colors.white,
-        secondary: accentBright,
-        onSecondary: const Color(0xFF041018),
-        secondaryContainer: buttonAccent,
-        onSecondaryContainer: Colors.white,
-        tertiary: accentViolet,
-        onTertiary: const Color(0xFF110A24),
-        surface: canvas,
-        onSurface: bodyText,
-        onSurfaceVariant: mutedText,
-        surfaceContainer: fieldBackground,
-        surfaceContainerHigh: elevated,
-        outline: glassBorder,
-        outlineVariant: glassBorderSoft,
-        shadow: Colors.black,
-        error: errorText,
-        onError: const Color(0xFF2A050A),
-      );
+  static DreamTokens of(BuildContext context) =>
+      Theme.of(context).extension<DreamTokens>() ?? light;
 
-  const inputRadius = BorderRadius.all(Radius.circular(16));
-  const buttonShape = StadiumBorder();
+  @override
+  DreamTokens copyWith({
+    Color? bg,
+    Color? bgSubtle,
+    Color? bgRaised,
+    Color? bgHover,
+    Color? surface,
+    Color? text,
+    Color? textMuted,
+    Color? border,
+    Color? accent,
+    Color? accentHover,
+    Color? accentButton,
+    Color? accentText,
+    Color? onAccent,
+    Color? success,
+    Color? warning,
+    Color? danger,
+    Color? shadowSoft,
+    Color? shadowPop,
+  }) {
+    return DreamTokens(
+      bg: bg ?? this.bg,
+      bgSubtle: bgSubtle ?? this.bgSubtle,
+      bgRaised: bgRaised ?? this.bgRaised,
+      bgHover: bgHover ?? this.bgHover,
+      surface: surface ?? this.surface,
+      text: text ?? this.text,
+      textMuted: textMuted ?? this.textMuted,
+      border: border ?? this.border,
+      accent: accent ?? this.accent,
+      accentHover: accentHover ?? this.accentHover,
+      accentButton: accentButton ?? this.accentButton,
+      accentText: accentText ?? this.accentText,
+      onAccent: onAccent ?? this.onAccent,
+      success: success ?? this.success,
+      warning: warning ?? this.warning,
+      danger: danger ?? this.danger,
+      shadowSoft: shadowSoft ?? this.shadowSoft,
+      shadowPop: shadowPop ?? this.shadowPop,
+    );
+  }
 
+  @override
+  DreamTokens lerp(covariant DreamTokens? other, double t) {
+    if (other == null) return this;
+    return DreamTokens(
+      bg: Color.lerp(bg, other.bg, t)!,
+      bgSubtle: Color.lerp(bgSubtle, other.bgSubtle, t)!,
+      bgRaised: Color.lerp(bgRaised, other.bgRaised, t)!,
+      bgHover: Color.lerp(bgHover, other.bgHover, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      textMuted: Color.lerp(textMuted, other.textMuted, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      accentHover: Color.lerp(accentHover, other.accentHover, t)!,
+      accentButton: Color.lerp(accentButton, other.accentButton, t)!,
+      accentText: Color.lerp(accentText, other.accentText, t)!,
+      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      success: Color.lerp(success, other.success, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
+      danger: Color.lerp(danger, other.danger, t)!,
+      shadowSoft: Color.lerp(shadowSoft, other.shadowSoft, t)!,
+      shadowPop: Color.lerp(shadowPop, other.shadowPop, t)!,
+    );
+  }
+}
+
+ThemeData buildTheme([Brightness brightness = Brightness.light]) {
+  final dark = brightness == Brightness.dark;
+  final t = dark ? DreamTokens.dark : DreamTokens.light;
+
+  final scheme = ColorScheme(
+    brightness: brightness,
+    primary: t.accent,
+    onPrimary: t.onAccent,
+    primaryContainer: t.bgRaised,
+    onPrimaryContainer: t.text,
+    secondary: t.accentHover,
+    onSecondary: t.onAccent,
+    secondaryContainer: t.bgRaised,
+    onSecondaryContainer: t.text,
+    tertiary: t.accent,
+    onTertiary: t.onAccent,
+    error: t.danger,
+    onError: t.onAccent,
+    surface: t.bg,
+    onSurface: t.text,
+    onSurfaceVariant: t.textMuted,
+    surfaceContainerLowest: t.bg,
+    surfaceContainerLow: t.bgSubtle,
+    surfaceContainer: t.bgRaised,
+    surfaceContainerHigh: t.bgHover,
+    surfaceContainerHighest: t.bgHover,
+    outline: t.border,
+    outlineVariant: t.border,
+    shadow: Colors.black,
+    scrim: Colors.black,
+    inverseSurface: t.text,
+    onInverseSurface: t.bg,
+    inversePrimary: t.accent,
+  );
+
+  const serif = TextStyle(
+    fontFamily: 'SourceSerif4',
+    fontFamilyFallback: ['Georgia', 'Times New Roman', 'serif'],
+  );
+
+  final textTheme = TextTheme(
+    displayLarge: serif.copyWith(
+      fontSize: 40,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.6,
+      height: 1.18,
+    ),
+    displaySmall: serif.copyWith(
+      fontSize: 32,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.4,
+      height: 1.2,
+    ),
+    headlineMedium: serif.copyWith(
+      fontSize: 24,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.2,
+      height: 1.25,
+    ),
+    titleLarge: const TextStyle(
+      fontSize: 18,
+      fontWeight: FontWeight.w600,
+      height: 1.35,
+    ),
+    titleMedium: const TextStyle(
+      fontSize: 15.5,
+      fontWeight: FontWeight.w600,
+      height: 1.4,
+    ),
+    labelLarge: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    bodyLarge: const TextStyle(fontSize: 16, height: 1.6),
+    bodyMedium: const TextStyle(fontSize: 15, height: 1.6),
+    bodySmall: const TextStyle(fontSize: 13, height: 1.5),
+    labelSmall: const TextStyle(fontSize: 12, height: 1.4),
+  ).apply(bodyColor: t.text, displayColor: t.text);
+
+  const inputRadius = BorderRadius.all(Radius.circular(12));
+  const buttonRadius = BorderRadius.all(Radius.circular(10));
   final inputBorder = OutlineInputBorder(
     borderRadius: inputRadius,
-    borderSide: const BorderSide(color: glassBorder),
+    borderSide: BorderSide(color: t.border),
   );
 
   return ThemeData(
     useMaterial3: true,
-    colorScheme: colorScheme,
-    // Every route is drawn on the ambient background from app.dart. A Scaffold that painted its
-    // own canvas would hide the light the glass is there to catch.
-    scaffoldBackgroundColor: Colors.transparent,
-    // The system font with tight display weights is the closest to a bespoke music-app face that
-    // needs no asset. The letter spacing is what makes a heading read as a masthead rather than
-    // body copy.
-    textTheme: (const TextTheme(
-      displayLarge: TextStyle(
-        fontSize: 40,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -1.6,
-        height: 1.08,
-      ),
-      displaySmall: TextStyle(
-        fontSize: 32,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -1.1,
-        height: 1.12,
-      ),
-      headlineMedium: TextStyle(
-        fontSize: 24,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.7,
-        height: 1.18,
-      ),
-      titleLarge: TextStyle(
-        fontSize: 19,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.2,
-        height: 1.25,
-      ),
-      titleMedium: TextStyle(
-        fontSize: 15.5,
-        fontWeight: FontWeight.w600,
-        height: 1.3,
-      ),
-      labelLarge: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
-      bodyMedium: TextStyle(fontSize: 14.5, height: 1.5),
-      bodySmall: TextStyle(fontSize: 12.5, height: 1.4),
-      labelSmall: TextStyle(
-        fontSize: 11.5,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0.2,
-      ),
-    )).apply(bodyColor: bodyText, displayColor: bodyText),
+    brightness: brightness,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: t.bg,
+    canvasColor: t.surface,
+    extensions: [t],
+    textTheme: textTheme,
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: glassFill,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      fillColor: t.surface,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: inputBorder,
       enabledBorder: inputBorder,
       focusedBorder: OutlineInputBorder(
         borderRadius: inputRadius,
-        borderSide: const BorderSide(color: accentBright, width: 1.2),
+        borderSide: BorderSide(color: t.accent, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: inputRadius,
-        borderSide: const BorderSide(color: errorText),
+        borderSide: BorderSide(color: t.danger),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: inputRadius,
-        borderSide: const BorderSide(color: errorText, width: 1.2),
+        borderSide: BorderSide(color: t.danger, width: 1.5),
       ),
-      labelStyle: const TextStyle(color: mutedText),
-      hintStyle: const TextStyle(color: mutedText),
-      prefixIconColor: mutedText,
-      suffixIconColor: mutedText,
+      labelStyle: TextStyle(color: t.textMuted),
+      hintStyle: TextStyle(color: t.textMuted),
+      prefixIconColor: t.textMuted,
+      suffixIconColor: t.textMuted,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style:
-          FilledButton.styleFrom(
-            backgroundColor: buttonAccent,
-            foregroundColor: Colors.white,
-            minimumSize: const Size(0, 46),
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
-            shape: buttonShape,
-            textStyle: const TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.1,
-            ),
-          ).copyWith(
-            side: const WidgetStatePropertyAll(BorderSide(color: glassBorder)),
-            overlayColor: WidgetStatePropertyAll(
-              Colors.white.withValues(alpha: 0.16),
-            ),
-          ),
+      style: FilledButton.styleFrom(
+        backgroundColor: t.accentButton,
+        foregroundColor: t.onAccent,
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        elevation: 0,
+        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: bodyText,
+        foregroundColor: t.text,
         minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        side: const BorderSide(color: glassBorder),
-        shape: buttonShape,
-        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        side: BorderSide(color: t.border),
+        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: accentBright,
+        foregroundColor: t.accentText,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        foregroundColor: bodyText,
-        highlightColor: Colors.white.withValues(alpha: 0.08),
-      ),
+      style: IconButton.styleFrom(foregroundColor: t.text),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: glassFill,
-      selectedColor: accent.withValues(alpha: 0.3),
-      disabledColor: glassFill,
-      side: const BorderSide(color: glassBorderSoft),
-      labelStyle: const TextStyle(color: bodyText, fontWeight: FontWeight.w600),
-      secondaryLabelStyle: const TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.w700,
+      backgroundColor: t.bgRaised,
+      selectedColor: t.accentButton,
+      disabledColor: t.bgRaised,
+      side: BorderSide(color: t.border),
+      // A selected chip is filled with the accent, so its label has to flip to the on-accent
+      // ink; a flat label colour would leave dark text on terracotta in the light theme.
+      labelStyle: TextStyle(
+        color: WidgetStateColor.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? t.onAccent : t.text,
+        ),
+        fontWeight: FontWeight.w500,
       ),
-      shape: const StadiumBorder(),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      // A checkmark is what makes the library's view switch readable when the fill is only a
-      // translucent tint over the ambient wash.
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(8)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       showCheckmark: true,
-      checkmarkColor: Colors.white,
+      checkmarkColor: t.onAccent,
     ),
-    dividerTheme: const DividerThemeData(
-      color: glassBorderSoft,
-      thickness: 1,
-      space: 1,
+    dividerTheme: DividerThemeData(color: t.border, thickness: 1, space: 1),
+    iconTheme: IconThemeData(color: t.text),
+    listTileTheme: ListTileThemeData(
+      textColor: t.text,
+      iconColor: t.textMuted,
+      selectedColor: t.accentText,
+      selectedTileColor: t.bgRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(8)),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
     ),
-    iconTheme: const IconThemeData(color: bodyText),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: elevated.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: glassBorder),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.4),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        color: t.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: t.border),
+        boxShadow: [BoxShadow(color: t.shadowPop, blurRadius: 12)],
       ),
-      textStyle: const TextStyle(color: bodyText, fontSize: 12),
+      textStyle: TextStyle(color: t.text, fontSize: 12),
       waitDuration: const Duration(milliseconds: 450),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: elevated.withValues(alpha: 0.97),
+      color: t.surface,
       surfaceTintColor: Colors.transparent,
-      elevation: 24,
+      elevation: 4,
+      shadowColor: t.shadowPop,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: glassBorder),
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: t.border),
       ),
-      textStyle: const TextStyle(color: bodyText, fontSize: 14),
+      textStyle: TextStyle(color: t.text, fontSize: 15),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: elevated.withValues(alpha: 0.98),
-      modalBackgroundColor: elevated.withValues(alpha: 0.98),
+      backgroundColor: t.surface,
+      modalBackgroundColor: t.surface,
       surfaceTintColor: Colors.transparent,
-      modalBarrierColor: Colors.black.withValues(alpha: 0.58),
+      modalBarrierColor: Colors.black.withValues(alpha: 0.35),
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        side: BorderSide(color: glassBorderSoft),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      showDragHandle: true,
-      dragHandleColor: glassBorder,
+      showDragHandle: false,
       elevation: 0,
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: elevated.withValues(alpha: 0.98),
+      backgroundColor: t.surface,
       surfaceTintColor: Colors.transparent,
-      elevation: 24,
+      elevation: 4,
+      shadowColor: t.shadowPop,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: glassBorder),
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: t.border),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: elevated.withValues(alpha: 0.98),
-      contentTextStyle: const TextStyle(color: bodyText),
-      actionTextColor: accentBright,
+      backgroundColor: t.surface,
+      contentTextStyle: TextStyle(color: t.text),
+      actionTextColor: t.accentText,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: glassBorder),
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: t.border),
       ),
     ),
-    listTileTheme: ListTileThemeData(
-      textColor: bodyText,
-      iconColor: mutedText,
-      selectedColor: accentBright,
-      selectedTileColor: accent.withValues(alpha: 0.14),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-    ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(
-      color: accentBright,
-      linearTrackColor: glassBorderSoft,
-      circularTrackColor: glassBorderSoft,
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: t.accent,
+      linearTrackColor: t.border,
+      circularTrackColor: t.border,
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: accentBright,
-      inactiveTrackColor: playerBarMuted,
-      thumbColor: bodyText,
-      overlayColor: accent.withValues(alpha: 0.14),
+      activeTrackColor: t.accent,
+      inactiveTrackColor: t.border,
+      thumbColor: t.accent,
+      overlayColor: t.accent.withValues(alpha: 0.12),
       trackHeight: 3,
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
     ),
-    tabBarTheme: const TabBarThemeData(
-      labelColor: bodyText,
-      unselectedLabelColor: mutedText,
-      indicatorColor: accentBright,
+    tabBarTheme: TabBarThemeData(
+      labelColor: t.text,
+      unselectedLabelColor: t.textMuted,
+      indicatorColor: t.accent,
       dividerColor: Colors.transparent,
       indicatorSize: TabBarIndicatorSize.tab,
-      labelStyle: TextStyle(fontWeight: FontWeight.w700),
-      unselectedLabelStyle: TextStyle(fontWeight: FontWeight.w600),
+      labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+      unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
     ),
     scrollbarTheme: ScrollbarThemeData(
-      thumbColor: WidgetStatePropertyAll(glassBorder),
-      radius: const Radius.circular(999),
+      thumbColor: WidgetStatePropertyAll(t.border),
+      radius: const Radius.circular(8),
       thickness: const WidgetStatePropertyAll(5),
     ),
-    splashFactory: InkSparkle.splashFactory,
     visualDensity: VisualDensity.standard,
   );
 }

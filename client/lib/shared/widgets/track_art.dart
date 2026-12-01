@@ -24,6 +24,7 @@ class TrackArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final image = cover;
+    final t = DreamTokens.of(context);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -31,16 +32,12 @@ class TrackArt extends StatelessWidget {
         width: size,
         height: size,
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [fieldBackground, elevated],
-          ),
+          color: t.bgRaised,
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: glassBorderSoft),
+          border: Border.all(color: t.border),
         ),
         child: image == null
-            ? Icon(icon, size: size * 0.42, color: mutedText)
+            ? Icon(icon, size: size * 0.42, color: t.textMuted)
             : Image.memory(
                 image,
                 fit: BoxFit.cover,
@@ -49,7 +46,7 @@ class TrackArt extends StatelessWidget {
                     .round(),
                 // A stored cover that cannot be decoded shows the mark, not an exception.
                 errorBuilder: (context, error, stack) =>
-                    Icon(icon, size: size * 0.42, color: mutedText),
+                    Icon(icon, size: size * 0.42, color: t.textMuted),
               ),
       ),
     );
@@ -78,8 +75,11 @@ class SourceBadge extends StatelessWidget {
       ),
       child: Text(
         local ? 'Lokal' : 'Server',
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: local ? scheme.primary : scheme.onSurfaceVariant),
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: local
+              ? DreamTokens.of(context).accentText
+              : scheme.onSurfaceVariant,
+        ),
       ),
     );
   }

@@ -13,7 +13,7 @@ import '../../features/player/presentation/player_view.dart';
 import '../../features/player/presentation/queue_panel.dart';
 import '../../features/playlists/data/playlist_repository.dart';
 import '../../features/playlists/domain/playlist.dart';
-import 'glass.dart';
+import 'dream.dart';
 import 'library_sidebar.dart';
 import 'nav_bar.dart';
 import 'now_playing_header.dart';
@@ -80,8 +80,8 @@ class AppShell extends StatefulWidget {
   /// them hands in nothing and the sidebar simply lists no server playlist.
   final List<Playlist> sidebarPlaylists;
 
-  static const double sidebarWidth = 248;
-  static const double queueWidth = 360;
+  static const double sidebarWidth = 264;
+  static const double queueWidth = 340;
   static const double wideAt = 800;
 
   @override
@@ -132,6 +132,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    final t = DreamTokens.of(context);
     final localLibrary = widget.localLibrary ?? LocalLibrary();
 
     return LayoutBuilder(
@@ -150,14 +151,7 @@ class _AppShellState extends State<AppShell> {
                 }),
                 onClose: () => setState(() => _playerOpen = false),
               )
-            : GlassPanel(
-                radius: 28,
-                // The page is the largest surface and sits under a scrolling list; a softer
-                // blur keeps the glass readable without paying the full 26 px cost per frame.
-                blur: 18,
-                padding: EdgeInsets.zero,
-                child: SizedBox.expand(child: widget.child),
-              );
+            : widget.child;
 
         Widget content = page;
         if (_queueOpen) {
@@ -188,15 +182,17 @@ class _AppShellState extends State<AppShell> {
             content = Row(
               children: [
                 Expanded(child: page),
-                const SizedBox(width: 12),
                 SizedBox(
                   width: AppShell.queueWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 8),
-                    child: GlassPanel(
-                      radius: 28,
-                      blur: 26,
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: t.bgSubtle,
+                      border: Border(left: BorderSide(color: t.border)),
+                    ),
+                    // The rows and tabs ink on the nearest Material; without this the opaque
+                    // column would paint over splashes that land on the page underneath.
+                    child: Material(
+                      type: MaterialType.transparency,
                       child: queueColumn,
                     ),
                   ),
@@ -221,13 +217,13 @@ class _AppShellState extends State<AppShell> {
                 ),
                 Positioned(
                   top: 12,
-                  right: 0,
-                  bottom: 8,
+                  right: 12,
+                  bottom: 12,
                   width: AppShell.queueWidth,
-                  child: GlassPanel(
-                    radius: 28,
-                    blur: 30,
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                  child: DreamCard(
+                    radius: 12,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    shadow: true,
                     child: queueColumn,
                   ),
                 ),
@@ -257,10 +253,10 @@ class _AppShellState extends State<AppShell> {
                     ),
                     child: SizedBox(
                       width: double.infinity,
-                      child: GlassPanel(
-                        radius: 28,
-                        blur: 30,
+                      child: DreamCard(
+                        radius: 16,
                         padding: EdgeInsets.zero,
+                        shadow: true,
                         child: panel,
                       ),
                     ),
@@ -277,7 +273,7 @@ class _AppShellState extends State<AppShell> {
         final fullscreen = !wide && _playerOpen;
 
         final body = Scaffold(
-          backgroundColor: Colors.transparent,
+          backgroundColor: t.bg,
           body: SafeArea(
             child: Column(
               children: [
@@ -299,54 +295,47 @@ class _AppShellState extends State<AppShell> {
                       children: [
                         SizedBox(
                           width: _sidebarWidth,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // The logo is the fixed corner of the frame; the glass list
-                              // below scrolls under it.
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  16,
-                                  16,
-                                  0,
-                                ),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Tooltip(
-                                    message: 'Startseite',
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(12),
-                                      onTap: () => context.go('/home'),
-                                      child: const SizedBox(
-                                        width: 48,
-                                        height: 48,
-                                        child: Align(
-                                          alignment: Alignment.topLeft,
-                                          child: SaphireLogo(size: 44),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: t.bgSubtle,
+                              border: Border(
+                                right: BorderSide(color: t.border),
+                              ),
+                            ),
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      16,
+                                      16,
+                                      8,
+                                    ),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Tooltip(
+                                        message: 'Startseite',
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          onTap: () => context.go('/home'),
+                                          child: const SizedBox(
+                                            width: 48,
+                                            height: 48,
+                                            child: Align(
+                                              alignment: Alignment.topLeft,
+                                              child: SaphireLogo(size: 44),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    0,
-                                    8,
-                                    0,
-                                    8,
-                                  ),
-                                  child: GlassPanel(
-                                    radius: 24,
-                                    blur: 24,
-                                    padding: const EdgeInsets.fromLTRB(
-                                      0,
-                                      8,
-                                      0,
-                                      8,
-                                    ),
+                                  Expanded(
                                     child: SingleChildScrollView(
                                       child: Column(
                                         crossAxisAlignment:
@@ -364,9 +353,9 @@ class _AppShellState extends State<AppShell> {
                                       ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                         // The sidebar is as wide as the person makes it; this is the grip that
@@ -379,39 +368,34 @@ class _AppShellState extends State<AppShell> {
                               _sidebarWidth = (_sidebarWidth + details.delta.dx)
                                   .clamp(200.0, 380.0);
                             }),
-                            child: Container(
+                            child: SizedBox(
                               width: 8,
-                              alignment: Alignment.center,
-                              color: Colors.transparent,
-                              child: Container(
-                                width: 2,
-                                height: 54,
-                                decoration: BoxDecoration(
-                                  color: glassBorderSoft,
-                                  borderRadius: BorderRadius.circular(999),
+                              child: Center(
+                                child: Container(
+                                  width: 2,
+                                  height: 54,
+                                  decoration: BoxDecoration(
+                                    color: t.border,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                         Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 12, 12, 8),
-                            child: content,
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 1120),
+                              child: content,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   )
                 else
-                  Expanded(
-                    child: fullscreen
-                        ? content
-                        : Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                            child: content,
-                          ),
-                  ),
+                  Expanded(child: content),
                 if (!fullscreen)
                   PlayerBar(
                     player: widget.player,

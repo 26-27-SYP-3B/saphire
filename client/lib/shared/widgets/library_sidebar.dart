@@ -30,18 +30,18 @@ class LibrarySidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
 
     Widget chip(String label, String? to) => Padding(
       padding: const EdgeInsets.only(right: 6, bottom: 6),
       child: InkWell(
         onTap: to == null ? null : () => _go(context, to),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.055),
-            border: Border.all(color: glassBorderSoft),
-            borderRadius: BorderRadius.circular(999),
+            color: t.bgRaised,
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
             label,
@@ -104,10 +104,10 @@ class LibrarySidebar extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.library_books,
                           size: 22,
-                          color: accentBright,
+                          color: DreamTokens.of(context).accent,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -134,10 +134,13 @@ class LibrarySidebar extends StatelessWidget {
                     height: 40,
                     child: InkWell(
                       onTap: () => _go(context, '/playlists?create=1'),
-                      borderRadius: BorderRadius.circular(20),
-                      child: const Align(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Align(
                         alignment: Alignment.centerRight,
-                        child: Icon(Icons.add, color: mutedText),
+                        child: Icon(
+                          Icons.add,
+                          color: DreamTokens.of(context).textMuted,
+                        ),
                       ),
                     ),
                   ),

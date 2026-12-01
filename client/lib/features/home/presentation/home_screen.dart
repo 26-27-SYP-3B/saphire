@@ -10,7 +10,7 @@ import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_audio.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
-import '../../../shared/widgets/glass.dart';
+import '../../../shared/widgets/dream.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../auth/domain/user.dart';
 import '../../library/data/library_repository.dart';
@@ -515,113 +515,95 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Padding(
       padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, wide ? 24 : 16, 2),
-      child: GlassPanel(
-        radius: 20,
-        blur: 22,
-        padding: EdgeInsets.fromLTRB(wide ? 12 : 8, 7, wide ? 10 : 7, 7),
-        child: Row(
-          children: [
-            Expanded(
-              // The server has no search endpoint, so what is typed here filters the library
-              // this page loaded once (see the shortcut in library/data/library_repository.dart).
-              child: TextField(
-                controller: _search,
-                textInputAction: TextInputAction.search,
-                onChanged: (_) => setState(() {}),
-                onSubmitted: (_) {
-                  final results = _results();
-                  if (results.isNotEmpty) {
-                    _play(results.first);
-                    return;
-                  }
-                  final local = _localResults();
-                  if (local.isNotEmpty) _playLocal(local.first);
-                },
-                decoration: InputDecoration(
-                  hintText: 'Was möchtest du wiedergeben?',
-                  suffixIcon: _search.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Suche leeren',
-                          onPressed: () {
-                            _search.clear();
-                            setState(() {});
-                          },
-                          icon: const Icon(Icons.close, size: 18),
-                        ),
-                ),
-              ),
-            ),
-            SizedBox(width: wide ? 12 : 8),
-            Icon(Icons.notifications_outlined, color: scheme.onSurfaceVariant),
-            SizedBox(width: wide ? 12 : 8),
-            PopupMenuButton<String>(
-              tooltip: 'Konto',
-              offset: const Offset(0, 44),
-              onSelected: (value) {
-                if (value == 'settings') {
-                  context.go('/settings');
+      child: Row(
+        children: [
+          Expanded(
+            // The server has no search endpoint, so what is typed here filters the library
+            // this page loaded once (see the shortcut in library/data/library_repository.dart).
+            child: TextField(
+              controller: _search,
+              textInputAction: TextInputAction.search,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) {
+                final results = _results();
+                if (results.isNotEmpty) {
+                  _play(results.first);
                   return;
                 }
-                // Local mode ends with a login: the form saves that choice, so the next
-                // start asks for the password again instead of opening the home screen.
-                if (value == 'connect') {
-                  // Without a saved server there is no address for the login; the
-                  // guided start asks for one first. Otherwise the login would go to the default server.
-                  context.go(
-                    _settings.serverBase == null ? '/setup' : '/login',
-                  );
-                  return;
-                }
-                if (value != 'logout') return;
-                // There is no logout endpoint yet (api-docs.md, Upcoming), so
-                // dropping the token here is the whole logout on this side.
-                widget.repository.logout();
-                context.go('/login');
+                final local = _localResults();
+                if (local.isNotEmpty) _playLocal(local.first);
               },
-              itemBuilder: (context) => [
+              decoration: InputDecoration(
+                hintText: 'Was möchtest du wiedergeben?',
+                suffixIcon: _search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Suche leeren',
+                        onPressed: () {
+                          _search.clear();
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.close, size: 18),
+                      ),
+              ),
+            ),
+          ),
+          SizedBox(width: wide ? 12 : 8),
+          Icon(Icons.notifications_outlined, color: scheme.onSurfaceVariant),
+          SizedBox(width: wide ? 12 : 8),
+          PopupMenuButton<String>(
+            tooltip: 'Konto',
+            offset: const Offset(0, 44),
+            onSelected: (value) {
+              if (value == 'settings') {
+                context.go('/settings');
+                return;
+              }
+              // Local mode ends with a login: the form saves that choice, so the next
+              // start asks for the password again instead of opening the home screen.
+              if (value == 'connect') {
+                // Without a saved server there is no address for the login; the
+                // guided start asks for one first. Otherwise the login would go to the default server.
+                context.go(_settings.serverBase == null ? '/setup' : '/login');
+                return;
+              }
+              if (value != 'logout') return;
+              // There is no logout endpoint yet (api-docs.md, Upcoming), so
+              // dropping the token here is the whole logout on this side.
+              widget.repository.logout();
+              context.go('/login');
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'settings',
+                child: Text('Einstellungen'),
+              ),
+              if (_settings.localMode)
                 const PopupMenuItem(
-                  value: 'settings',
-                  child: Text('Einstellungen'),
-                ),
-                if (_settings.localMode)
-                  const PopupMenuItem(
-                    value: 'connect',
-                    child: Text('Mit Server verbinden'),
-                  )
-                else
-                  const PopupMenuItem(value: 'logout', child: Text('Abmelden')),
-              ],
-              child: Container(
-                width: wide ? 36 : 32,
-                height: wide ? 36 : 32,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [buttonAccent, accentIndigo, accentPlum],
-                  ),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: glassBorder),
-                  boxShadow: [
-                    BoxShadow(
-                      color: accent.withValues(alpha: 0.3),
-                      blurRadius: 16,
-                      spreadRadius: -4,
-                    ),
-                  ],
-                ),
-                child: Text(
-                  name == null ? '?' : name.substring(0, 1).toUpperCase(),
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: scheme.onPrimary,
-                  ),
+                  value: 'connect',
+                  child: Text('Mit Server verbinden'),
+                )
+              else
+                const PopupMenuItem(value: 'logout', child: Text('Abmelden')),
+            ],
+            child: Container(
+              width: wide ? 36 : 32,
+              height: wide ? 36 : 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: DreamTokens.of(context).bgRaised,
+                shape: BoxShape.circle,
+                border: Border.all(color: DreamTokens.of(context).border),
+              ),
+              child: Text(
+                name == null ? '?' : name.substring(0, 1).toUpperCase(),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: scheme.onSurface,
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -639,7 +621,7 @@ class _HomeScreenState extends State<HomeScreen> {
             // The session check is still running on the first frames. Local mode has
             // no account, so there is nobody to name.
             text: _settings.localMode ? 'du' : (name ?? '…'),
-            style: TextStyle(color: theme.colorScheme.primary),
+            style: TextStyle(color: theme.colorScheme.onSurface),
           ),
         ],
       ),
@@ -697,118 +679,92 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _card(
-    ({String title, String meta, IconData icon, Uint8List? cover}) item,
-  ) {
+    ({String title, String meta, IconData icon, Uint8List? cover}) item, {
+    VoidCallback? onTap,
+    VoidCallback? onLongPress,
+  }) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final tint = [
-      accent,
-      accentViolet,
-      accentBright,
-    ][item.title.hashCode.abs() % 3];
+    final t = DreamTokens.of(context);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer.withValues(alpha: 0.56),
-        border: Border.all(color: glassBorderSoft),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 22,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // The mock has pictures here. Until the library has an API, a
-            // gradient in the brand color stands in for one.
-            Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      tint.withValues(alpha: 0.46),
-                      accentViolet.withValues(alpha: 0.16),
-                      scheme.surface,
-                    ],
+    return DreamCard(
+      radius: 16,
+      // The tap lives inside the card. DreamCard's fill is opaque, so an InkWell outside it
+      // would splash on the page underneath and never be seen.
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: t.bgRaised,
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: glassBorderSoft),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (item.cover == null)
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: Icon(item.icon, color: scheme.onSurface),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (item.cover == null)
+                        Align(
+                          alignment: Alignment.center,
+                          child: Icon(item.icon, color: t.textMuted),
+                        )
+                      else
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.memory(
+                            item.cover!,
+                            fit: BoxFit.cover,
+                            cacheWidth: 400,
+                            errorBuilder: (context, error, stack) => Align(
+                              alignment: Alignment.center,
+                              child: Icon(item.icon, color: t.textMuted),
+                            ),
+                          ),
                         ),
-                      )
-                    else
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Image.memory(
-                          item.cover!,
-                          fit: BoxFit.cover,
-                          cacheWidth: 400,
-                          errorBuilder: (context, error, stack) => Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Align(
-                              alignment: Alignment.bottomLeft,
-                              child: Icon(item.icon, color: scheme.onSurface),
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: t.surface,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: t.border),
+                            ),
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              size: 16,
+                              color: t.textMuted,
                             ),
                           ),
                         ),
                       ),
-                    Positioned(
-                      right: 8,
-                      bottom: 8,
-                      child: IgnorePointer(
-                        child: Container(
-                          padding: const EdgeInsets.all(7),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.36),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: glassBorder),
-                          ),
-                          child: Icon(
-                            Icons.play_arrow_rounded,
-                            size: 16,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              item.title,
-              style: theme.textTheme.titleMedium,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              item.meta,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
+              const SizedBox(height: 10),
+              Text(
+                item.title,
+                style: theme.textTheme.titleMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+              Text(
+                item.meta,
+                style: theme.textTheme.bodySmall?.copyWith(color: t.textMuted),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -818,29 +774,23 @@ class _HomeScreenState extends State<HomeScreen> {
   /// because a search result is something the user means to play. The line under the title
   /// says where the row came from, so a real song can be told apart from a mock row.
   Widget _songCard(Track entry) {
-    return InkWell(
-      onTap: _busy ? null : () => _play(entry),
-      child: _card((
-        title: entry.title,
-        meta: displayArtist(entry),
-        icon: Icons.audio_file,
-        cover: entry.cover,
-      )),
-    );
+    return _card((
+      title: entry.title,
+      meta: displayArtist(entry),
+      icon: Icons.audio_file,
+      cover: entry.cover,
+    ), onTap: _busy ? null : () => _play(entry));
   }
 
   /// One album from the loaded library. Tapping it starts its first song, so the row is a
   /// real shortcut rather than a picture that does nothing.
   Widget _albumCard(String album, String artist, Track first) {
-    return InkWell(
-      onTap: _busy ? null : () => _play(first),
-      child: _card((
-        title: album,
-        meta: artist,
-        icon: Icons.album_outlined,
-        cover: first.cover,
-      )),
-    );
+    return _card((
+      title: album,
+      meta: artist,
+      icon: Icons.album_outlined,
+      cover: first.cover,
+    ), onTap: _busy ? null : () => _play(first));
   }
 
   /// A local song: the same card as a library song, but the line under the title says it
@@ -848,15 +798,15 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _localCard(LocalTrack track) {
     return Semantics(
       hint: 'Lange drücken für die Warteschlange.',
-      child: InkWell(
-        onTap: _busy ? null : () => _playLocal(track),
-        onLongPress: _busy ? null : () => _queueLocal(track),
-        child: _card((
+      child: _card(
+        (
           title: track.title,
           meta: '${displayArtist(track.toTrack())} · Lokal',
           icon: Icons.audiotrack,
           cover: track.cover,
-        )),
+        ),
+        onTap: _busy ? null : () => _playLocal(track),
+        onLongPress: _busy ? null : () => _queueLocal(track),
       ),
     );
   }
@@ -870,17 +820,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer.withValues(alpha: 0.56),
+        color: DreamTokens.of(context).surface,
         // A refused file is marked as refused, so the row can be told apart.
-        border: Border.all(color: failed ? scheme.error : glassBorderSoft),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 18,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        border: Border.all(
+          color: failed ? scheme.error : DreamTokens.of(context).border,
+        ),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),

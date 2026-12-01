@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../features/library/data/local_library.dart';
 import '../../features/player/domain/player.dart';
-import 'glass.dart';
 import 'track_art.dart';
 
 /// The player at the bottom of every page, in the two shapes the app has:
@@ -131,6 +130,7 @@ class _PlayerBarState extends State<PlayerBar> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final local = widget.player.localCurrent;
     final entry = widget.player.queue.current;
     final playing = widget.player.playing;
@@ -154,69 +154,64 @@ class _PlayerBarState extends State<PlayerBar> {
                     total.inMilliseconds
               : 0.0;
 
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-            child: GlassPanel(
-              radius: 22,
-              blur: 26,
-              padding: EdgeInsets.zero,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: widget.onPlayerOpen,
-                  borderRadius: BorderRadius.circular(22),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                        child: Row(
-                          children: [
-                            TrackArt(cover: cover, size: 44, radius: 10),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    title ?? 'Nichts wird abgespielt',
-                                    style: theme.textTheme.labelLarge,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+          return Container(
+            decoration: BoxDecoration(
+              color: t.bgSubtle,
+              border: Border(top: BorderSide(color: t.border)),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: widget.onPlayerOpen,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                      child: Row(
+                        children: [
+                          TrackArt(cover: cover, size: 44, radius: 8),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title ?? 'Nichts wird abgespielt',
+                                  style: theme.textTheme.labelLarge,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  _note ?? widget.player.statusNote,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: _note != null
+                                        ? scheme.error
+                                        : scheme.onSurfaceVariant,
                                   ),
-                                  Text(
-                                    _note ?? widget.player.statusNote,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: _note != null
-                                          ? scheme.error
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              tooltip: playing ? 'Pause' : 'Abspielen',
-                              onPressed: _togglePlay,
-                              icon: Icon(
-                                playing ? Icons.pause : Icons.play_arrow,
-                              ),
+                          ),
+                          IconButton(
+                            tooltip: playing ? 'Pause' : 'Abspielen',
+                            onPressed: _togglePlay,
+                            icon: Icon(
+                              playing ? Icons.pause : Icons.play_arrow,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      // The thin line at the bottom of the mini player is the progress of the
-                      // song, not a control: seeking is the full player's job.
-                      LinearProgressIndicator(
-                        value: title == null ? 0 : progress,
-                        minHeight: 2,
-                        backgroundColor: glassBorderSoft,
-                        color: accentBright,
-                      ),
-                    ],
-                  ),
+                    ),
+                    LinearProgressIndicator(
+                      value: title == null ? 0 : progress,
+                      minHeight: 2,
+                      backgroundColor: t.border,
+                      color: t.accent,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -225,269 +220,257 @@ class _PlayerBarState extends State<PlayerBar> {
 
         final roomy = constraints.maxWidth >= 1100;
 
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-          child: GlassPanel(
-            radius: 24,
-            blur: 26,
-            padding: EdgeInsets.zero,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: widget.onPlayerOpen,
-                borderRadius: BorderRadius.circular(24),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      // The song on the left, in the order Spotify's desktop bar has it.
-                      SizedBox(
-                        width: roomy ? 300 : 220,
-                        child: Row(
-                          children: [
-                            TrackArt(
-                              cover: cover,
-                              size: roomy ? 56 : 48,
-                              radius: 4,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    title ?? 'Nichts wird abgespielt',
-                                    style: theme.textTheme.labelLarge,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  Text(
-                                    _note ?? widget.player.statusNote,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: _note != null
-                                          ? scheme.error
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Gefällt mir',
-                              onPressed: title == null
-                                  ? null
-                                  : () => setState(widget.player.toggleLike),
-                              icon: Icon(
-                                widget.player.isLiked
-                                    ? Icons.favorite
-                                    : Icons.favorite_border,
-                                size: 20,
-                                color: widget.player.isLiked
-                                    ? accentBright
-                                    : scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // The transport and the progress, centred.
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+        return Container(
+          decoration: BoxDecoration(
+            color: t.surface,
+            border: Border(top: BorderSide(color: t.border)),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: widget.onPlayerOpen,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    // The song on the left, in the order Spotify's desktop bar has it.
+                    SizedBox(
+                      width: roomy ? 300 : 220,
+                      child: Row(
+                        children: [
+                          TrackArt(
+                            cover: cover,
+                            size: roomy ? 56 : 48,
+                            radius: 4,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                IconButton(
-                                  tooltip: 'Zufällige Wiedergabe',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: title == null
-                                      ? null
-                                      : () => setState(
-                                          () => widget.player.shuffle =
-                                              !widget.player.shuffle,
-                                        ),
-                                  icon: Icon(
-                                    Icons.shuffle,
-                                    size: 20,
-                                    color: widget.player.shuffle
-                                        ? accentBright
+                                Text(
+                                  title ?? 'Nichts wird abgespielt',
+                                  style: theme.textTheme.labelLarge,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  _note ?? widget.player.statusNote,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: _note != null
+                                        ? scheme.error
                                         : scheme.onSurfaceVariant,
                                   ),
-                                ),
-                                IconButton(
-                                  tooltip: '10 Sekunden zurück',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: jumpDisabled
-                                      ? null
-                                      : () => _control(
-                                          () => widget.player.skip(
-                                            const Duration(seconds: -10),
-                                          ),
-                                        ),
-                                  icon: const Icon(Icons.replay_10, size: 20),
-                                ),
-                                IconButton(
-                                  tooltip: 'Vorheriges Lied',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: title == null || _busy
-                                      ? null
-                                      : () => _control(
-                                          () => widget.player.previous(),
-                                        ),
-                                  icon: const Icon(
-                                    Icons.skip_previous,
-                                    size: 22,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                IconButton(
-                                  tooltip: playing ? 'Pause' : 'Abspielen',
-                                  onPressed: _togglePlay,
-                                  icon: Icon(
-                                    playing ? Icons.pause : Icons.play_arrow,
-                                  ),
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: bodyText,
-                                    foregroundColor: canvas,
-                                    disabledBackgroundColor: hairline,
-                                    minimumSize: const Size(42, 42),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                IconButton(
-                                  tooltip: 'Nächstes Lied',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: title == null || _busy
-                                      ? null
-                                      : () => _control(
-                                          () => widget.player.next(),
-                                        ),
-                                  icon: const Icon(Icons.skip_next, size: 22),
-                                ),
-                                IconButton(
-                                  tooltip: '10 Sekunden vor',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: jumpDisabled
-                                      ? null
-                                      : () => _control(
-                                          () => widget.player.skip(
-                                            const Duration(seconds: 10),
-                                          ),
-                                        ),
-                                  icon: const Icon(Icons.forward_10, size: 20),
-                                ),
-                                IconButton(
-                                  tooltip: 'Wiederholen',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: title == null
-                                      ? null
-                                      : () => setState(
-                                          () => widget.player.repeatOne =
-                                              !widget.player.repeatOne,
-                                        ),
-                                  icon: Icon(
-                                    Icons.repeat_one,
-                                    size: 20,
-                                    color: widget.player.repeatOne
-                                        ? accentBright
-                                        : scheme.onSurfaceVariant,
-                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ],
                             ),
-                            Row(
-                              children: [
-                                Text(
-                                  _clock(
-                                    _drag == null
-                                        ? _at
-                                        : Duration(
-                                            milliseconds: _drag!.round(),
-                                          ),
-                                  ),
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(child: _seekBar(theme, total)),
-                                const SizedBox(width: 8),
-                                Text(
-                                  _clock(total),
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                          ),
+                          IconButton(
+                            tooltip: 'Gefällt mir',
+                            onPressed: title == null
+                                ? null
+                                : () => setState(widget.player.toggleLike),
+                            icon: Icon(
+                              widget.player.isLiked
+                                  ? Icons.favorite
+                                  : Icons.favorite_border,
+                              size: 20,
+                              color: widget.player.isLiked
+                                  ? DreamTokens.of(context).accent
+                                  : scheme.onSurfaceVariant,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      // Volume, queue and the way to the full player on the right.
-                      SizedBox(
-                        width: roomy ? 300 : 220,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            IconButton(
-                              tooltip: widget.player.volume == 0
-                                  ? 'Ton an'
-                                  : 'Stumm',
-                              onPressed: () => widget.player.setVolume(
-                                widget.player.volume == 0
-                                    ? widget.player.volumeBeforeMute
-                                    : 0,
-                              ),
-                              icon: Icon(
-                                widget.player.volume == 0
-                                    ? Icons.volume_off
-                                    : Icons.volume_up,
-                                size: 20,
-                              ),
-                            ),
-                            SizedBox(
-                              width: roomy ? 96 : 64,
-                              child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  trackHeight: 3,
-                                  activeTrackColor: accentBright,
-                                  inactiveTrackColor: playerBarMuted,
-                                  thumbColor: bodyText,
-                                  thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 4,
-                                  ),
-                                  overlayShape: const RoundSliderOverlayShape(
-                                    overlayRadius: 10,
-                                  ),
-                                ),
-                                child: Slider(
-                                  max: 1,
-                                  value: widget.player.volume,
-                                  onChanged: widget.player.setVolume,
+                    ),
+                    // The transport and the progress, centred.
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              IconButton(
+                                tooltip: 'Zufällige Wiedergabe',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: title == null
+                                    ? null
+                                    : () => setState(
+                                        () => widget.player.shuffle =
+                                            !widget.player.shuffle,
+                                      ),
+                                icon: Icon(
+                                  Icons.shuffle,
+                                  size: 20,
+                                  color: widget.player.shuffle
+                                      ? DreamTokens.of(context).accent
+                                      : scheme.onSurfaceVariant,
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Warteschlange',
-                              onPressed: widget.onQueueOpen,
-                              icon: const Icon(Icons.queue_music, size: 20),
-                            ),
-                            IconButton(
-                              tooltip: 'Vollbild-Player',
-                              onPressed: widget.onPlayerOpen,
-                              icon: const Icon(Icons.open_in_full, size: 18),
-                            ),
-                          ],
-                        ),
+                              IconButton(
+                                tooltip: '10 Sekunden zurück',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: jumpDisabled
+                                    ? null
+                                    : () => _control(
+                                        () => widget.player.skip(
+                                          const Duration(seconds: -10),
+                                        ),
+                                      ),
+                                icon: const Icon(Icons.replay_10, size: 20),
+                              ),
+                              IconButton(
+                                tooltip: 'Vorheriges Lied',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: title == null || _busy
+                                    ? null
+                                    : () => _control(
+                                        () => widget.player.previous(),
+                                      ),
+                                icon: const Icon(Icons.skip_previous, size: 22),
+                              ),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                tooltip: playing ? 'Pause' : 'Abspielen',
+                                onPressed: _togglePlay,
+                                icon: Icon(
+                                  playing ? Icons.pause : Icons.play_arrow,
+                                ),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: t.accentButton,
+                                  foregroundColor: t.onAccent,
+                                  disabledBackgroundColor: t.border,
+                                  minimumSize: const Size(42, 42),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                tooltip: 'Nächstes Lied',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: title == null || _busy
+                                    ? null
+                                    : () =>
+                                          _control(() => widget.player.next()),
+                                icon: const Icon(Icons.skip_next, size: 22),
+                              ),
+                              IconButton(
+                                tooltip: '10 Sekunden vor',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: jumpDisabled
+                                    ? null
+                                    : () => _control(
+                                        () => widget.player.skip(
+                                          const Duration(seconds: 10),
+                                        ),
+                                      ),
+                                icon: const Icon(Icons.forward_10, size: 20),
+                              ),
+                              IconButton(
+                                tooltip: 'Wiederholen',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: title == null
+                                    ? null
+                                    : () => setState(
+                                        () => widget.player.repeatOne =
+                                            !widget.player.repeatOne,
+                                      ),
+                                icon: Icon(
+                                  Icons.repeat_one,
+                                  size: 20,
+                                  color: widget.player.repeatOne
+                                      ? DreamTokens.of(context).accent
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Text(
+                                _clock(
+                                  _drag == null
+                                      ? _at
+                                      : Duration(milliseconds: _drag!.round()),
+                                ),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(child: _seekBar(theme, total)),
+                              const SizedBox(width: 8),
+                              Text(
+                                _clock(total),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    // Volume and the way into the queue on the right.
+                    SizedBox(
+                      width: roomy ? 300 : 220,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          IconButton(
+                            tooltip: widget.player.volume == 0
+                                ? 'Ton an'
+                                : 'Stumm',
+                            onPressed: () => widget.player.setVolume(
+                              widget.player.volume == 0
+                                  ? widget.player.volumeBeforeMute
+                                  : 0,
+                            ),
+                            icon: Icon(
+                              widget.player.volume == 0
+                                  ? Icons.volume_off
+                                  : Icons.volume_up,
+                              size: 20,
+                            ),
+                          ),
+                          SizedBox(
+                            width: roomy ? 96 : 64,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                activeTrackColor: DreamTokens.of(context)
+                                    .accent,
+                                inactiveTrackColor: DreamTokens.of(context)
+                                    .border,
+                                thumbColor: DreamTokens.of(context).text,
+                                thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 4,
+                                ),
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 10,
+                                ),
+                              ),
+                              child: Slider(
+                                max: 1,
+                                value: widget.player.volume,
+                                onChanged: widget.player.setVolume,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Warteschlange',
+                            onPressed: widget.onQueueOpen,
+                            icon: const Icon(Icons.queue_music, size: 20),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -511,9 +494,9 @@ class _PlayerBarState extends State<PlayerBar> {
       child: SliderTheme(
         data: SliderTheme.of(context).copyWith(
           trackHeight: 3,
-          activeTrackColor: bodyText,
-          inactiveTrackColor: playerBarMuted,
-          thumbColor: bodyText,
+          activeTrackColor: DreamTokens.of(context).accent,
+          inactiveTrackColor: DreamTokens.of(context).border,
+          thumbColor: DreamTokens.of(context).accent,
           thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
           overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
         ),

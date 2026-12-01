@@ -11,7 +11,7 @@ import '../../../core/utils/pick_audio.dart';
 import '../../../shared/domain/track.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
-import '../../../shared/widgets/glass.dart';
+import '../../../shared/widgets/dream.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../playlists/data/playlist_repository.dart';
 import '../../playlists/domain/playlist.dart';
@@ -729,10 +729,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  GradientText(
-                                    'Bibliothek',
-                                    style: theme.textTheme.displaySmall,
-                                  ),
+                                  DreamTitle('Bibliothek'),
                                   if (countLabel != null) ...[
                                     const SizedBox(height: 4),
                                     Text(
@@ -985,13 +982,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       selected: picked,
       child: InkWell(
         onTap: () => setState(() => _sort = key),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: picked ? buttonAccent : fieldBackground,
-            border: Border.all(color: picked ? buttonAccent : scheme.outline),
-            borderRadius: BorderRadius.circular(20),
+            color: picked
+                ? DreamTokens.of(context).accentButton
+                : DreamTokens.of(context).bgRaised,
+            border: Border.all(
+              color: picked
+                  ? DreamTokens.of(context).accentButton
+                  : scheme.outline,
+            ),
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1047,7 +1050,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// row can be tapped, so playing a song does not need the small icon.
   Widget _songRow(Track track) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final local = widget.player.localCurrent;
     final current = track.isLocal
         ? local != null &&
@@ -1063,23 +1066,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: current ? fieldBackground : null,
+          color: current ? t.bgRaised : null,
           border: Border(
             left: BorderSide(
-              color: current ? accent : Colors.transparent,
+              color: current ? t.accent : Colors.transparent,
               width: 2,
             ),
-            bottom: const BorderSide(color: glassBorderSoft),
+            bottom: BorderSide(color: t.border),
           ),
-          boxShadow: current
-              ? [
-                  BoxShadow(
-                    color: accent.withValues(alpha: 0.14),
-                    blurRadius: 20,
-                    spreadRadius: -6,
-                  ),
-                ]
-              : null,
         ),
         child: Row(
           children: [
@@ -1099,7 +1093,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         child: Text(
                           track.title,
                           style: theme.textTheme.labelLarge?.copyWith(
-                            color: current ? scheme.primary : null,
+                            color: current ? t.accentText : null,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1114,7 +1108,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Text(
                     artist,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                      color: t.textMuted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1124,9 +1118,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             Text(
               durationOf(track),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: theme.textTheme.bodySmall?.copyWith(color: t.textMuted),
             ),
             const SizedBox(width: 8),
             _menu(track),
@@ -1138,22 +1130,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _songCard(Track track) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
 
-    return Container(
+    return DreamCard(
+      radius: 16,
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer.withValues(alpha: 0.46),
-        border: Border.all(color: glassBorderSoft),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 20,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
       child: InkWell(
         onTap: _busy ? null : () => _play(track),
         borderRadius: BorderRadius.circular(12),
@@ -1184,7 +1164,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   : (_artistOf(track).isEmpty
                         ? unknownValue
                         : _artistOf(track)),
-              style: theme.textTheme.bodySmall?.copyWith(color: mutedText),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: DreamTokens.of(context).textMuted,
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1358,7 +1340,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Text(
             subtitle,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: mutedText),
+                ?.copyWith(color: DreamTokens.of(context).textMuted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1379,7 +1361,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         subtitle,
-        style: theme.textTheme.bodySmall?.copyWith(color: mutedText),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: DreamTokens.of(context).textMuted,
+        ),
       ),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
@@ -1411,7 +1395,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? '${group.subtitle} · ${group.tracks.length} Songs'
                 : '${group.tracks.length} Songs',
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: mutedText),
+                ?.copyWith(color: DreamTokens.of(context).textMuted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1447,7 +1431,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Text(
             group.subtitle,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: mutedText),
+                ?.copyWith(color: DreamTokens.of(context).textMuted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1521,10 +1505,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) {
     final theme = Theme.of(context);
 
-    return GlassPanel(
+    return DreamCard(
       margin: const EdgeInsets.only(top: 12),
-      radius: 20,
-      blur: 18,
+      radius: 16,
       padding: const EdgeInsets.all(14),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 320),

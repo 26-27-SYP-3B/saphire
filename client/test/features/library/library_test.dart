@@ -580,9 +580,8 @@ void main() {
   });
 
   // The row of the song that is current in the queue is marked, so the page and the bar agree
-  // on what is current. The marker is the row's own box, so the test reads it there. The theme
-  // maps fieldBackground and accent to the colors the row uses, so the constants here are the
-  // colors the app paints.
+  // on what is current. The marker is the row's own box, so the test reads it there, against
+  // the surface and accent the theme defines for that row.
   testWidgets('the row of the song that is playing is marked', (tester) async {
     final audio = FakePlayer();
     final wiring = await openLibrary(
@@ -612,9 +611,20 @@ void main() {
     await tester.tap(find.text('Alle Songs'));
     await tester.pumpAndSettle();
 
-    expect(decorationOf('Alle Songs').color, fieldBackground);
+    expect(
+      decorationOf('Alle Songs').color,
+      buildTheme().colorScheme.surfaceContainer,
+    );
+    // A marker that is the page colour would not mark anything.
+    expect(
+      decorationOf('Alle Songs').color,
+      isNot(buildTheme().scaffoldBackgroundColor),
+    );
     // The left edge is what marks the row, so it is read as the Border it is.
-    expect((decorationOf('Alle Songs').border! as Border).left.color, accent);
+    expect(
+      (decorationOf('Alle Songs').border! as Border).left.color,
+      buildTheme().colorScheme.primary,
+    );
 
     // A row that is not the current one stays unmarked.
     expect(decorationOf('Bohne').color, isNull);

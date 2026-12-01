@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../shared/widgets/glass.dart';
+import '../../shared/widgets/dream.dart';
 import '../../shared/widgets/saphire_logo.dart';
 
 /// Shared layout for login and registration: dark surface, narrow column,
@@ -46,7 +46,6 @@ class AuthPage extends StatelessWidget {
     final label = linkLabel;
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
       // A phone's status and navigation bars are not app area: without this the last row
       // can end up under the navigation bar and cannot be scrolled into view.
       body: SafeArea(
@@ -73,14 +72,14 @@ class AuthPage extends StatelessWidget {
 
                       return SizedBox(
                         width: columnWidth,
-                        child: GlassPanel(
-                          radius: 32,
-                          blur: 30,
-                          padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
+                        child: DreamCard(
+                          radius: 24,
+                          shadow: true,
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(title, style: theme.textTheme.displaySmall),
+                              DreamTitle(title),
                               const SizedBox(height: 22),
                               Form(
                                 key: formKey,
@@ -153,7 +152,7 @@ class AuthPage extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 420),
                   child: SizedBox(
                     width: double.infinity,
-                    child: GlassPill(
+                    child: DreamBadge(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 2,

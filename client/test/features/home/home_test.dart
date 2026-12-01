@@ -16,6 +16,7 @@ import 'package:saphire_client/features/library/data/local_library.dart';
 import 'package:saphire_client/features/library/presentation/library_screen.dart';
 import 'package:saphire_client/features/player/domain/player.dart';
 import 'package:saphire_client/features/upload/data/upload_repository.dart';
+import 'package:saphire_client/shared/widgets/dream.dart';
 import 'package:saphire_client/shared/widgets/library_sidebar.dart';
 import 'package:saphire_client/shared/widgets/nav_bar.dart';
 import 'package:saphire_client/shared/widgets/player_bar.dart';
@@ -195,15 +196,9 @@ void main() {
     final search = find.byIcon(Icons.search);
     final library = find.byIcon(Icons.library_books);
     final chip = find
-        .ancestor(
-          of: find.text('Playlists'),
-          matching: find.byType(InkWell),
-        )
+        .ancestor(of: find.text('Playlists'), matching: find.byType(InkWell))
         .first;
-    final add = find.descendant(
-      of: sidebar,
-      matching: find.byIcon(Icons.add),
-    );
+    final add = find.descendant(of: sidebar, matching: find.byIcon(Icons.add));
 
     void edges() {
       expect(rect(home).left, 12);
@@ -898,7 +893,9 @@ void main() {
 
     // Both cards are on the same row, and each is as wide as half of it.
     Rect card(String title) => tester.getRect(
-      find.ancestor(of: find.text(title), matching: find.byType(InkWell)).first,
+      find
+          .ancestor(of: find.text(title), matching: find.byType(DreamCard))
+          .first,
     );
     expect(card('a.mp3').top, closeTo(card('b.mp3').top, 1));
     expect(card('b.mp3').left, greaterThan(card('a.mp3').right));

@@ -8,7 +8,7 @@ import '../../../core/storage/settings_store.dart';
 import '../../../shared/domain/track.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
-import '../../../shared/widgets/glass.dart';
+import '../../../shared/widgets/dream.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/data/local_library.dart';
@@ -219,14 +219,13 @@ class _SearchScreenState extends State<SearchScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-            child: GlassPanel(
-              radius: 24,
-              blur: 24,
+            child: DreamCard(
+              radius: 16,
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  GradientText('Suche', style: theme.textTheme.displaySmall),
+                  DreamTitle('Suche'),
                   const SizedBox(height: 14),
                   TextField(
                     controller: _search,
@@ -283,9 +282,8 @@ class _SearchScreenState extends State<SearchScreen> {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
-        child: GlassPanel(
-          radius: 28,
-          blur: 22,
+        child: DreamCard(
+          radius: 16,
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -295,21 +293,21 @@ class _SearchScreenState extends State<SearchScreen> {
                 height: 56,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: [
-                      accent.withValues(alpha: 0.32),
-                      accentViolet.withValues(alpha: 0.18),
-                    ],
-                  ),
-                  border: Border.all(color: glassBorder),
+                  color: DreamTokens.of(context).bgRaised,
+                  border: Border.all(color: DreamTokens.of(context).border),
                 ),
-                child: const Icon(Icons.travel_explore, color: accentBright),
+                child: Icon(
+                  Icons.travel_explore,
+                  color: DreamTokens.of(context).textMuted,
+                ),
               ),
               const SizedBox(height: 14),
               Text(
                 hint,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(color: mutedText),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: DreamTokens.of(context).textMuted,
+                ),
               ),
             ],
           ),
@@ -320,11 +318,13 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _empty(ThemeData theme) {
     return Center(
-      child: GlassPill(
+      child: DreamBadge(
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
         child: Text(
           'Keine Songs gefunden.',
-          style: theme.textTheme.bodyMedium?.copyWith(color: mutedText),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: DreamTokens.of(context).textMuted,
+          ),
         ),
       ),
     );
@@ -332,7 +332,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _row(Track track) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final current = track.isLocal
         ? identical(widget.player.localCurrent?.path, track.localPath)
         : widget.queue.current?.trackId == track.id;
@@ -341,18 +341,17 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: _busy ? null : () => _play(track),
       onSecondaryTapDown: (details) =>
           _contextMenu(details.globalPosition, track),
-      borderRadius: BorderRadius.circular(14),
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: current
-              ? accent.withValues(alpha: 0.14)
-              : Colors.white.withValues(alpha: 0.035),
-          border: Border.all(
-            color: current ? accent.withValues(alpha: 0.4) : glassBorderSoft,
+          color: current ? t.bgRaised : null,
+          border: Border(
+            left: BorderSide(
+              color: current ? t.accent : Colors.transparent,
+              width: 2,
+            ),
+            bottom: BorderSide(color: t.border),
           ),
-          borderRadius: BorderRadius.circular(14),
         ),
         child: Row(
           children: [
@@ -365,7 +364,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   Text(
                     track.title,
                     style: theme.textTheme.labelLarge?.copyWith(
-                      color: current ? scheme.primary : scheme.onSurface,
+                      color: current ? t.accentText : t.text,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -373,7 +372,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   Text(
                     displayMeta(track),
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                      color: t.textMuted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

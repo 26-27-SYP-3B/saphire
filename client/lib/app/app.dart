@@ -12,7 +12,6 @@ import '../features/player/data/queue_repository.dart';
 import '../features/player/domain/player.dart';
 import '../features/player/domain/queue.dart';
 import '../features/upload/data/upload_repository.dart';
-import '../shared/widgets/glass.dart';
 import 'router.dart';
 import 'theme.dart';
 
@@ -71,10 +70,8 @@ class _SaphireAppState extends State<SaphireApp> {
       title: 'Saphire',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
-      // One ambient wash for every route, including the setup and the login. The pages paint
-      // transparent Scaffolds on top of it, so the light is continuous through navigation.
-      builder: (context, child) =>
-          AmbientBackground(child: child ?? const SizedBox.shrink()),
+      darkTheme: buildTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
       routerConfig: buildRouter(
         auth: widget.repository,
         uploads: widget.uploads,
