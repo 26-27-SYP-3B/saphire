@@ -616,6 +616,77 @@ void main() {
     expect(wiring.player.localTitle, 'song.mp3');
   });
 
+  // A playlist is something the person built; deleting it asks first and leaves the songs.
+  testWidgets('a playlist is deleted after its confirmation', (tester) async {
+    final playlists = StubAdapter(200, [playlistAnswer]);
+    playlists.queue.addAll([
+      (200, [playlistAnswer]),
+      (200, detailAnswer),
+      (204, <String, Object>{}),
+    ]);
+    await openPlaylists(tester, playlists: playlists);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Favoriten').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Playlist-Aktionen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playlist löschen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Playlist löschen?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Löschen'));
+    await tester.pumpAndSettle();
+
+    expect(playlists.lastOptions?.method, 'DELETE');
+    expect(playlists.lastOptions?.uri.path, '/api/playlists/1');
+    expect(
+      find.textContaining('Playlist „Favoriten“ gelöscht.'),
+      findsOneWidget,
+    );
+    expect(find.text('Favoriten'), findsNothing);
+  });
+
+  testWidgets('a local playlist is deleted after its confirmation', (
+    tester,
+  ) async {
+    final local = LocalLibrary()..createPlaylist('Lokal');
+    await openLocalPlaylists(tester, local);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Lokal').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Playlist-Aktionen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playlist löschen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Löschen'));
+    await tester.pumpAndSettle();
+
+    expect(local.playlists, isEmpty);
+    expect(find.textContaining('Playlist „Lokal“ gelöscht.'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the delete keeps the playlist', (tester) async {
+    final playlists = StubAdapter(200, [playlistAnswer]);
+    playlists.queue.addAll([(200, [playlistAnswer]), (200, detailAnswer)]);
+    await openPlaylists(tester, playlists: playlists);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Favoriten').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Playlist-Aktionen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playlist löschen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Abbrechen'));
+    await tester.pumpAndSettle();
+
+    expect(
+      playlists.requests.where((request) => request.method == 'DELETE'),
+      isEmpty,
+    );
+    expect(find.text('Favoriten'), findsWidgets);
+  });
+
   // The bar is on every page and the panel it opens is the queue.
   testWidgets('the bar opens the queue from here', (tester) async {
     final queues = StubAdapter(200, <Object>[]);

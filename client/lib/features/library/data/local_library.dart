@@ -200,6 +200,13 @@ class LocalLibrary {
     return playlist;
   }
 
+  /// Takes the playlist away. Its songs stay in the library, the same way removing a
+  /// server playlist leaves the shared songs alone.
+  void removePlaylist(LocalPlaylist playlist) {
+    playlists.remove(playlist);
+    _write();
+  }
+
   void addToPlaylist(LocalPlaylist playlist, LocalTrack track) {
     playlist.songs.add(track);
     _write();

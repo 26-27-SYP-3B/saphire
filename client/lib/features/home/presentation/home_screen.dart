@@ -8,9 +8,11 @@ import '../../../app/theme.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_audio.dart';
+import '../../../shared/utils/snack.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
 import '../../../shared/widgets/dream.dart';
+import '../../../shared/widgets/shortcut_help.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../auth/domain/user.dart';
 import '../../library/data/library_repository.dart';
@@ -335,7 +337,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _control(Future<void> Function() action) async {
     if (_busy) return;
 
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
     try {
       await action();
     } catch (error) {
@@ -376,12 +381,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Long-pressing a local card puts the song into the local queue. The queue in the bar
   /// then plays the list in order, still without a server.
-  Future<void> _queueLocal(LocalTrack track) async {
+  Future<void> _queueLocal(LocalTrack track) => _control(() async {
     _local.addToQueue(track);
-    // Said before the sync, so a failure to sync overwrites it instead of being hidden.
-    setState(() => _note = '${track.title} in die Warteschlange gelegt.');
-    await _control(() => widget.player.syncLocalQueue(_local.queue));
-  }
+    await widget.player.syncLocalQueue(_local.queue);
+    // Inside the closure: a busy page or a failed sync must not report a success.
+    if (mounted) {
+      showAppSnack(context, '${track.title} in die Warteschlange gelegt.');
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -549,14 +556,16 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           SizedBox(width: wide ? 12 : 8),
-          Icon(Icons.notifications_outlined, color: scheme.onSurfaceVariant),
-          SizedBox(width: wide ? 12 : 8),
           PopupMenuButton<String>(
             tooltip: 'Konto',
             offset: const Offset(0, 44),
             onSelected: (value) {
               if (value == 'settings') {
                 context.go('/settings');
+                return;
+              }
+              if (value == 'shortcuts') {
+                showShortcutHelp(context);
                 return;
               }
               // Local mode ends with a login: the form saves that choice, so the next
@@ -577,6 +586,10 @@ class _HomeScreenState extends State<HomeScreen> {
               const PopupMenuItem(
                 value: 'settings',
                 child: Text('Einstellungen'),
+              ),
+              const PopupMenuItem(
+                value: 'shortcuts',
+                child: Text('Tastenkürzel'),
               ),
               if (_settings.localMode)
                 const PopupMenuItem(
@@ -682,6 +695,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ({String title, String meta, IconData icon, Uint8List? cover}) item, {
     VoidCallback? onTap,
     VoidCallback? onLongPress,
+    IconData overlayIcon = Icons.play_arrow_rounded,
   }) {
     final theme = Theme.of(context);
     final t = DreamTokens.of(context);
@@ -710,9 +724,19 @@ class _HomeScreenState extends State<HomeScreen> {
                     fit: StackFit.expand,
                     children: [
                       if (item.cover == null)
-                        Align(
-                          alignment: Alignment.center,
-                          child: Icon(item.icon, color: t.textMuted),
+                        Center(
+                          child: Text(
+                            item.title.trim().isEmpty
+                                ? '?'
+                                : String.fromCharCode(
+                                    item.title.trim().runes.first,
+                                  ).toUpperCase(),
+                            style: theme.textTheme.displaySmall?.copyWith(
+                              fontSize: 44,
+                              color: t.accentText,
+                              height: 1,
+                            ),
+                          ),
                         )
                       else
                         ClipRRect(
@@ -739,7 +763,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               border: Border.all(color: t.border),
                             ),
                             child: Icon(
-                              Icons.play_arrow_rounded,
+                              overlayIcon,
                               size: 16,
                               color: t.textMuted,
                             ),
@@ -785,12 +809,19 @@ class _HomeScreenState extends State<HomeScreen> {
   /// One album from the loaded library. Tapping it starts its first song, so the row is a
   /// real shortcut rather than a picture that does nothing.
   Widget _albumCard(String album, String artist, Track first) {
-    return _card((
-      title: album,
-      meta: artist,
-      icon: Icons.album_outlined,
-      cover: first.cover,
-    ), onTap: _busy ? null : () => _play(first));
+    return _card(
+      (
+        title: album,
+        meta: artist,
+        icon: Icons.album_outlined,
+        cover: first.cover,
+      ),
+      // A card opens what its name says. Playing only the first song under an album title
+      // would not be what a tap on an album means.
+      onTap: () =>
+          context.go('/library?view=songs&album=${Uri.encodeComponent(album)}'),
+      overlayIcon: Icons.arrow_outward,
+    );
   }
 
   /// A local song: the same card as a library song, but the line under the title says it

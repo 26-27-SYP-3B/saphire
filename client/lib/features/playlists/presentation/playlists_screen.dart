@@ -479,6 +479,81 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     }
   }
 
+  /// Deletes the playlist that is open. A confirmation is part of the action: a playlist is
+  /// a list a person built, and there is no undo endpoint.
+  Future<void> _deletePlaylist() async {
+    if (_busy) return;
+    final name = _selectedName;
+    if (name == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Playlist löschen?'),
+        content: Text(
+          '„$name“ wird entfernt. Die Songs bleiben in der Bibliothek.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Löschen'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    if (_isLocal) {
+      final playlist = _selectedLocal;
+      if (playlist == null) {
+        setState(() => _busy = false);
+        return;
+      }
+      _local.removePlaylist(playlist);
+      await _covers.remove('local:$name');
+      setState(() {
+        _selectedLocal = null;
+        _note = 'Playlist „$name“ gelöscht.';
+        _noteFailed = false;
+        _busy = false;
+      });
+      return;
+    }
+
+    final detail = _selected;
+    if (detail == null) {
+      setState(() => _busy = false);
+      return;
+    }
+    try {
+      await widget.playlists.delete(detail.playlist.id);
+      await _covers.remove(_serverKey(detail.playlist.id));
+      if (!mounted) return;
+      setState(() {
+        _playlists = [
+          for (final playlist in _playlists)
+            if (playlist.id != detail.playlist.id) playlist,
+        ];
+        _selected = null;
+        _note = 'Playlist „$name“ gelöscht.';
+        _noteFailed = false;
+        _busy = false;
+      });
+    } on PlaylistException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _note = error.message;
+        _noteFailed = true;
+        _busy = false;
+      });
+    }
+  }
+
   Future<void> _open(Playlist playlist) async {
     _noteFailed = false;
     setState(() => _busy = true);
@@ -829,7 +904,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                           itemBuilder: (context, position) {
                             final index = matches[position];
                             return ListTile(
-                              leading: TrackArt(size: 40),
+                              leading: TrackArt(size: 40, label: titles[index]),
                               title: Text(
                                 titles[index],
                                 maxLines: 1,
@@ -862,7 +937,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (playlist.songs.isEmpty) {
         setState(() {
           _note = 'Diese Playlist hat noch keine Lieder.';
-          _noteFailed = true;
+          _noteFailed = false;
         });
         return;
       }
@@ -896,7 +971,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     if (detail.songs.isEmpty) {
       setState(() {
         _note = 'Diese Playlist hat noch keine Lieder.';
-        _noteFailed = true;
+        _noteFailed = false;
       });
       return;
     }
@@ -1166,20 +1241,62 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       children: [
         header,
         SizedBox(height: compact ? 14 : 20),
-        Row(
-          children: [
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _addSongSheet,
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Songs hinzufügen'),
-            ),
-            const Spacer(),
-            IconButton(
-              tooltip: 'Playlist-Cover ändern',
-              onPressed: _busy ? null : () => _pickCover(coverKey),
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // A detail pane beside the playlist list is narrower than a phone; the labelled
+            // button would push the two icons off that edge, so a tight pane gets the icon.
+            final tight = constraints.maxWidth < 440;
+            return Row(
+              children: [
+                if (tight)
+                  IconButton.outlined(
+                    tooltip: 'Songs hinzufügen',
+                    onPressed: _busy ? null : _addSongSheet,
+                    icon: const Icon(Icons.add),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _addSongSheet,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Songs hinzufügen'),
+                  ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Playlist-Cover ändern',
+                  onPressed: _busy ? null : () => _pickCover(coverKey),
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Playlist-Aktionen',
+                  constraints: const BoxConstraints(
+                    minWidth: 220,
+                    maxWidth: 280,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'delete') _deletePlaylist();
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.delete_outline, size: 18),
+                          const SizedBox(width: 10),
+                          const Flexible(
+                            child: Text(
+                              'Playlist löschen',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 8),
         Row(
@@ -1204,6 +1321,10 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             ),
             const SizedBox(width: 12),
             FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                backgroundColor: DreamTokens.of(context).bgRaised,
+                foregroundColor: DreamTokens.of(context).text,
+              ),
               onPressed: _busy ? null : _addSong,
               child: const Text('Hinzufügen'),
             ),
@@ -1228,7 +1349,11 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                     child: Row(
                       children: [
                         SizedBox(width: 18, child: Text('${song.position}')),
-                        TrackArt(cover: track?.cover, size: 40),
+                        TrackArt(
+                          cover: track?.cover,
+                          size: 40,
+                          label: song.title,
+                        ),
                       ],
                     ),
                   ),

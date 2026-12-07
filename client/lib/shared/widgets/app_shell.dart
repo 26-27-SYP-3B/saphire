@@ -19,6 +19,7 @@ import 'nav_bar.dart';
 import 'now_playing_header.dart';
 import 'player_bar.dart';
 import 'saphire_logo.dart';
+import 'shortcut_help.dart';
 
 /// The frame every signed-in page draws: the navigation (a sidebar on a wide window, the row at
 /// the bottom of a phone), the page in the middle, the queue on the right where there is room,
@@ -125,9 +126,54 @@ class _AppShellState extends State<AppShell> {
     return editing;
   }
 
-  void _togglePlayFromShortcut() {
-    if (_typing()) return;
-    _togglePlay();
+  /// A shortcut must not fire while the person is typing, and not while a dialog or a menu
+  /// owns the screen: the keys there belong to that surface.
+  bool _shortcutsAllowed() {
+    if (_typing()) return false;
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  void _shortcut(VoidCallback action) {
+    // Volume and like change the player without a stream event, so the frame that shows
+    // them would keep the old icon while paused without this rebuild.
+    if (_shortcutsAllowed()) setState(action);
+  }
+
+  bool get _hasTrack =>
+      widget.player.queue.current != null || widget.player.localCurrent != null;
+
+  void _seekBy(int seconds) {
+    if (widget.player.duration == Duration.zero) return;
+    if (widget.player.queue.current == null &&
+        widget.player.localCurrent == null) {
+      return;
+    }
+    widget.player.skip(Duration(seconds: seconds));
+  }
+
+  void _changeVolume(double by) {
+    final next = (widget.player.volume + by).clamp(0.0, 1.0).toDouble();
+    widget.player.setVolume(next);
+  }
+
+  void _toggleQueue() => setState(() {
+    _playerOpen = false;
+    _queueOpen = !_queueOpen;
+  });
+
+  void _openPlayer() {
+    if (MediaQuery.sizeOf(context).width >= AppShell.wideAt) {
+      // A desktop has no full-screen card; the player is the column on the right.
+      setState(() {
+        _queueOpen = true;
+        _playerOpen = false;
+      });
+    } else {
+      setState(() {
+        _playerOpen = true;
+        _queueOpen = false;
+      });
+    }
   }
 
   @override
@@ -353,6 +399,39 @@ class _AppShellState extends State<AppShell> {
                                       ),
                                     ),
                                   ),
+                                  const Divider(height: 1),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      8,
+                                      6,
+                                      8,
+                                      10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: TextButton.icon(
+                                            onPressed: () =>
+                                                showShortcutHelp(context),
+                                            icon: const Icon(
+                                              Icons.keyboard_outlined,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Tastenkürzel'),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Einstellungen',
+                                          onPressed: () =>
+                                              context.go('/settings'),
+                                          icon: const Icon(
+                                            Icons.settings_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -401,26 +480,8 @@ class _AppShellState extends State<AppShell> {
                     player: widget.player,
                     localMode: widget.localMode,
                     localLibrary: widget.localLibrary,
-                    onQueueOpen: () => setState(() {
-                      // The side panel and the full player cannot share the middle on a narrow
-                      // window: the queue would squeeze the player below its controls. Opening
-                      // the queue from the bar therefore closes the player first.
-                      _playerOpen = false;
-                      _queueOpen = !_queueOpen;
-                    }),
-                    onPlayerOpen: () => setState(() {
-                      if (wide) {
-                        // Spotify's desktop has no full-screen card; the full-screen button
-                        // opens the "Gerade läuft" column on the right.
-                        _queueOpen = true;
-                        _playerOpen = false;
-                      } else {
-                        _playerOpen = true;
-                        // The full player is the whole page on a phone; a queue sheet floating
-                        // over it would cover the controls it was opened for.
-                        _queueOpen = false;
-                      }
-                    }),
+                    onQueueOpen: _toggleQueue,
+                    onPlayerOpen: _openPlayer,
                   ),
                 if (!wide && !fullscreen)
                   NavBar(selected: widget.selected, vertical: false),
@@ -434,17 +495,68 @@ class _AppShellState extends State<AppShell> {
         // text field first so typing stays typing.
         return CallbackShortcuts(
           bindings: {
-            const SingleActivator(LogicalKeyboardKey.space):
-                _togglePlayFromShortcut,
-            const SingleActivator(LogicalKeyboardKey.escape): () =>
-                setState(() {
-                  _queueOpen = false;
-                  _playerOpen = false;
-                }),
+            const SingleActivator(
+              LogicalKeyboardKey.space,
+              includeRepeats: false,
+            ): () =>
+                _shortcut(_togglePlay),
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                _shortcut(() => _seekBy(-5)),
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                _shortcut(() => _seekBy(5)),
+            const SingleActivator(
+              LogicalKeyboardKey.arrowLeft,
+              shift: true,
+            ): () => _shortcut(() {
+              if (_hasTrack) widget.player.previous();
+            }),
+            const SingleActivator(
+              LogicalKeyboardKey.arrowRight,
+              shift: true,
+            ): () => _shortcut(() {
+              if (_hasTrack) widget.player.next();
+            }),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                _shortcut(() => _changeVolume(0.05)),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                _shortcut(() => _changeVolume(-0.05)),
+            const SingleActivator(
+              LogicalKeyboardKey.keyM,
+              includeRepeats: false,
+            ): () => _shortcut(
+              () => widget.player.setVolume(
+                widget.player.volume == 0 ? widget.player.volumeBeforeMute : 0,
+              ),
+            ),
+            const SingleActivator(
+              LogicalKeyboardKey.keyL,
+              includeRepeats: false,
+            ): () => _shortcut(() {
+              if (_hasTrack) widget.player.toggleLike();
+            }),
+            const SingleActivator(
+              LogicalKeyboardKey.keyQ,
+              includeRepeats: false,
+            ): () =>
+                _shortcut(_toggleQueue),
+            const SingleActivator(
+              LogicalKeyboardKey.keyP,
+              includeRepeats: false,
+            ): () =>
+                _shortcut(_openPlayer),
+            const SingleActivator(
+              LogicalKeyboardKey.escape,
+              includeRepeats: false,
+            ): () => _shortcut(() {
+              _queueOpen = false;
+              _playerOpen = false;
+            }),
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-                context.go('/search'),
+                _shortcut(() => context.go('/search')),
             const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-                context.go('/search'),
+                _shortcut(() => context.go('/search')),
+            const SingleActivator(LogicalKeyboardKey.f1): () =>
+                showShortcutHelp(context),
           },
           child: Focus(autofocus: true, child: body),
         );

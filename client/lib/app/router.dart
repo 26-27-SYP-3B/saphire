@@ -194,6 +194,8 @@ GoRouter buildRouter({
             state.uri.queryParameters['track'] ?? '',
           ),
           initialView: state.uri.queryParameters['view'],
+          initialAlbum: state.uri.queryParameters['album'],
+          initialArtist: state.uri.queryParameters['artist'],
         ),
       ),
     ],

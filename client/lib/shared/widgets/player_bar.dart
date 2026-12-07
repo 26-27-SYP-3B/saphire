@@ -170,7 +170,12 @@ class _PlayerBarState extends State<PlayerBar> {
                       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                       child: Row(
                         children: [
-                          TrackArt(cover: cover, size: 44, radius: 8),
+                          TrackArt(
+                            cover: cover,
+                            size: 44,
+                            radius: 8,
+                            label: title,
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -245,6 +250,7 @@ class _PlayerBarState extends State<PlayerBar> {
                             cover: cover,
                             size: roomy ? 56 : 48,
                             radius: 4,
+                            label: title,
                           ),
                           const SizedBox(width: 12),
                           Expanded(

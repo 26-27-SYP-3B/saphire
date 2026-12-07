@@ -59,7 +59,11 @@ class LibrarySidebar extends StatelessWidget {
         ListTile(
           dense: true,
           contentPadding: const EdgeInsets.only(right: 10),
-          leading: const TrackArt(size: 38, icon: Icons.queue_music),
+          leading: TrackArt(
+            size: 38,
+            icon: Icons.queue_music,
+            label: playlist.name,
+          ),
           title: Text(
             playlist.name,
             maxLines: 1,
@@ -72,7 +76,11 @@ class LibrarySidebar extends StatelessWidget {
         ListTile(
           dense: true,
           contentPadding: const EdgeInsets.only(right: 10),
-          leading: const TrackArt(size: 38, icon: Icons.queue_music),
+          leading: TrackArt(
+            size: 38,
+            icon: Icons.queue_music,
+            label: playlist.name,
+          ),
           title: Text(
             playlist.name,
             maxLines: 1,

@@ -72,6 +72,7 @@ class QueuePanel extends StatefulWidget {
 
 class _QueuePanelState extends State<QueuePanel> {
   String? _note;
+  bool _noteFailed = false;
   bool _busy = false;
 
   // The field at the top of the panel. A drop-up that only shows the queue makes a song that is
@@ -278,7 +279,10 @@ class _QueuePanelState extends State<QueuePanel> {
   /// drop it, the guard and the panel agree on the same session.
   void _report(String message, [int? statusCode]) {
     if (statusCode == 401) widget.session.clear();
-    setState(() => _note = message);
+    setState(() {
+      _note = message;
+      _noteFailed = true;
+    });
   }
 
   /// A row is known by its song only when it is not in the list as itself — that is a row from
@@ -384,6 +388,7 @@ class _QueuePanelState extends State<QueuePanel> {
 
       setState(() {
         _note = played ? null : 'Das Lied ist nicht mehr in der Warteschlange.';
+        _noteFailed = !played;
         _busy = false;
       });
     } on QueueException catch (error) {
@@ -442,6 +447,7 @@ class _QueuePanelState extends State<QueuePanel> {
       if (!mounted) return;
       setState(() {
         _note = 'Position ${row.position} entfernt.';
+        _noteFailed = false;
         _busy = false;
       });
       return;
@@ -457,6 +463,7 @@ class _QueuePanelState extends State<QueuePanel> {
 
       setState(() {
         _note = 'Position ${row.position} entfernt.';
+        _noteFailed = false;
         _busy = false;
       });
       return;
@@ -468,6 +475,7 @@ class _QueuePanelState extends State<QueuePanel> {
 
       setState(() {
         _note = 'Position ${row.position} entfernt.';
+        _noteFailed = false;
         _busy = false;
       });
 
@@ -505,9 +513,10 @@ class _QueuePanelState extends State<QueuePanel> {
     ];
 
     if (own.isEmpty) {
-      setState(
-        () => _note = 'Es sind keine eigenen Songs in der Warteschlange.',
-      );
+      setState(() {
+        _note = 'Es sind keine eigenen Songs in der Warteschlange.';
+        _noteFailed = false;
+      });
       return;
     }
 
@@ -527,6 +536,7 @@ class _QueuePanelState extends State<QueuePanel> {
 
       setState(() {
         _note = 'Eigene Songs entfernt.';
+        _noteFailed = false;
         _busy = false;
       });
       return;
@@ -556,6 +566,7 @@ class _QueuePanelState extends State<QueuePanel> {
 
       setState(() {
         _note = 'Eigene Songs entfernt.';
+        _noteFailed = false;
         _busy = false;
       });
     } on QueueException catch (error) {
@@ -582,6 +593,7 @@ class _QueuePanelState extends State<QueuePanel> {
       // A playlist on this device does not number its songs, so there is no position to say.
       setState(() {
         _note = 'Song zur Playlist „${playlist.name}“ hinzugefügt.';
+        _noteFailed = false;
         _busy = false;
       });
       return;
@@ -601,6 +613,7 @@ class _QueuePanelState extends State<QueuePanel> {
       // server answered with.
       setState(() {
         _note = 'Song an Position ${song.position} zur Playlist hinzugefügt.';
+        _noteFailed = false;
         _busy = false;
       });
     } on PlaylistException catch (error) {
@@ -657,6 +670,7 @@ class _QueuePanelState extends State<QueuePanel> {
     if (!mounted) return;
     setState(() {
       _note = 'Das Lied wird als nächstes gespielt.';
+      _noteFailed = false;
       _busy = false;
     });
   }
@@ -687,7 +701,10 @@ class _QueuePanelState extends State<QueuePanel> {
     if (!await _moveRow(fromPosition, toPosition)) return;
     if (!mounted) return;
 
-    setState(() => _note = 'Das Lied ist jetzt an Position $toPosition.');
+    setState(() {
+      _note = 'Das Lied ist jetzt an Position $toPosition.';
+      _noteFailed = false;
+    });
   }
 
   /// The rows that are not playing. Songs the person put in the queue themselves and songs that
@@ -709,19 +726,47 @@ class _QueuePanelState extends State<QueuePanel> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: TabBar(
-                  tabs: [
+                  tabs: const [
                     Tab(
-                      icon: Tooltip(
+                      height: 44,
+                      child: Tooltip(
                         message: 'Warteschlange',
-                        child: Icon(Icons.queue_music),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.queue_music, size: 18),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Warteschlange',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     Tab(
-                      icon: Tooltip(
+                      height: 44,
+                      child: Tooltip(
                         message: 'Zuletzt gespielt',
-                        child: Icon(Icons.history),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.history, size: 18),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Verlauf',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -742,7 +787,7 @@ class _QueuePanelState extends State<QueuePanel> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.error,
+                  color: _noteFailed ? scheme.error : scheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -754,11 +799,14 @@ class _QueuePanelState extends State<QueuePanel> {
           Align(
             alignment: Alignment.centerLeft,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-              child: IconButton(
-                tooltip: 'Warteschlange leeren',
-                onPressed: _busy ? null : _clearOwn,
-                icon: const Icon(Icons.playlist_remove),
+              padding: const EdgeInsets.fromLTRB(12, 2, 20, 6),
+              child: Tooltip(
+                message: 'Eigene Songs entfernen',
+                child: TextButton.icon(
+                  onPressed: _busy ? null : _clearOwn,
+                  icon: const Icon(Icons.playlist_remove, size: 18),
+                  label: const Text('Eigene Songs entfernen'),
+                ),
               ),
             ),
           ),
@@ -806,10 +854,8 @@ class _QueuePanelState extends State<QueuePanel> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
             children: [
-              if (suggestions.isNotEmpty) ...[
-                _section(
-                  _query.text.trim().isEmpty ? 'Vorschläge' : 'Suchergebnisse',
-                ),
+              if (_query.text.trim().isNotEmpty && suggestions.isNotEmpty) ...[
+                _section('Suchergebnisse'),
                 for (final entry in suggestions) _suggestion(entry),
               ],
               if (widget.queue.isEmpty)
@@ -829,6 +875,12 @@ class _QueuePanelState extends State<QueuePanel> {
                   ),
                   for (final entry in fromList) _row(entry, phone: phone),
                 ],
+              ],
+              // While the field is empty the queue is the answer; the suggestions are what
+              // fills it, so they come after the list instead of pushing it below the fold.
+              if (_query.text.trim().isEmpty && suggestions.isNotEmpty) ...[
+                _section('Vorschläge'),
+                for (final entry in suggestions) _suggestion(entry),
               ],
             ],
           ),
@@ -988,7 +1040,7 @@ class _QueuePanelState extends State<QueuePanel> {
         padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
         child: Row(
           children: [
-            TrackArt(cover: entry.cover, size: 44),
+            TrackArt(cover: entry.cover, size: 44, label: entry.title),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1064,29 +1116,49 @@ class _QueuePanelState extends State<QueuePanel> {
         ('playlist:$i', names.elementAt(i)),
     ];
 
+    Widget item(IconData icon, String label) => Row(
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    );
+
     return PopupMenuButton<String>(
-      tooltip: 'Lied',
+      tooltip: 'Aktionen für ${entry.title}',
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 340),
       onSelected: (value) => _choose(entry, value),
       itemBuilder: (context) => [
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'remove',
-          child: Text('Aus Warteschlange entfernen'),
+          child: item(
+            Icons.remove_circle_outline,
+            'Aus Warteschlange entfernen',
+          ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'next',
-          child: Text('Als Nächstes abspielen'),
+          child: item(Icons.playlist_play, 'Als Nächstes abspielen'),
         ),
         // Adding to a playlist needs one that belongs to the caller, so the names are the choice
         // here and the line above says what picking one of them does.
-        const PopupMenuItem(
+        PopupMenuItem(
           enabled: false,
-          child: Text('Zur Playlist hinzufügen'),
+          child: item(Icons.playlist_add, 'Zur Playlist hinzufügen'),
         ),
         if (choices.isEmpty)
-          const PopupMenuItem(enabled: false, child: Text('Keine Playlist'))
+          PopupMenuItem(
+            enabled: false,
+            child: item(Icons.playlist_add, 'Keine Playlist'),
+          )
         else
           for (final choice in choices)
-            PopupMenuItem(value: choice.$1, child: Text(choice.$2)),
+            PopupMenuItem(
+              value: choice.$1,
+              child: item(Icons.queue_music, choice.$2),
+            ),
       ],
     );
   }

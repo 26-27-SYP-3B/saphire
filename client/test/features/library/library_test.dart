@@ -123,6 +123,8 @@ Future<Wiring> openLibrary(
   LocalLibrary? localLibrary,
   Size size = const Size(1600, 1200),
   int? initialTrackId,
+  String? initialAlbum,
+  String? initialArtist,
   bool settle = true,
 }) async {
   // The test font draws every glyph as wide as the font size, so this page needs
@@ -171,6 +173,8 @@ Future<Wiring> openLibrary(
         settings: settings,
         localLibrary: localLibrary ?? LocalLibrary(),
         initialTrackId: initialTrackId,
+        initialAlbum: initialAlbum,
+        initialArtist: initialArtist,
       ),
     ),
   );
@@ -807,9 +811,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // The first answer is held by the gate, so the second file has not been sent and the
-      // button is still disabled. The button is taken by type, so the label is checked as
-      // something the page chose rather than as the name the finder was given.
-      final button = tester.widget<FilledButton>(find.byType(FilledButton));
+      // button is still disabled. The page also has a play button now, so the upload button
+      // is found by its label instead of by being the only FilledButton.
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Wird hochgeladen…'),
+      );
       expect((button.child as Text).data, 'Wird hochgeladen…');
       expect(button.onPressed, isNull);
       expect(
@@ -1416,6 +1422,75 @@ void main() {
   });
 
   // Closing the phone overlay without "Anwenden" must not apply the picks that were only a draft.
+  // A search hit or a home card names an album; the library opens on that album's songs
+  // instead of making the person pick the filter again.
+  testWidgets('an album link opens the library with that filter', (
+    tester,
+  ) async {
+    await openLibrary(tester, initialAlbum: 'Gemüse');
+
+    expect(find.text('Bohne'), findsOneWidget);
+    expect(find.text('Neutrone (Remix)'), findsNothing);
+    expect(find.text('Album: Gemüse'), findsOneWidget);
+  });
+
+  // The tag on the server is stored as the file wrote it; a padded album must still match
+  // the trimmed name a search tile or a home card links to.
+  testWidgets('an album link matches a padded album tag', (tester) async {
+    await openLibrary(
+      tester,
+      libraryBody: [
+        {
+          'id': 1.0,
+          'title': 'Gepolstert',
+          'artist': 'Test',
+          'album': '  Gemüse  ',
+          'duration_ms': 1000.0,
+          'uploaded_at': 1.0,
+        },
+      ],
+      initialAlbum: 'Gemüse',
+    );
+
+    expect(find.text('Gepolstert'), findsOneWidget);
+    expect(find.text('Album: Gemüse'), findsOneWidget);
+  });
+
+  // Play in the library header fills the shared queue from the library source: one request
+  // for the list, not one append per song.
+  testWidgets('playing the library fills the queue from the library source', (
+    tester,
+  ) async {
+    final audio = FakePlayer();
+    addTearDown(audio.dispose);
+    final queues = StubAdapter(200, const []);
+    queues.queue.add((
+      200,
+      [
+        {'position': 1.0, 'track_id': 4.0, 'title': 'Neutrone (Remix)'},
+        {'position': 2.0, 'track_id': 8.0, 'title': 'Alle Songs'},
+        {'position': 3.0, 'track_id': 9.0, 'title': 'Bohne'},
+      ],
+    ));
+
+    final wiring = await openLibrary(tester, queues: queues, audio: audio);
+    await tester.tap(find.text('Abspielen'));
+    await tester.pumpAndSettle();
+
+    expect(queues.lastOptions?.method, 'POST');
+    expect(queues.lastOptions?.uri.path, '/api/queue');
+    expect(queues.lastBody, contains('"source":"library"'));
+    expect(wiring.queue.length, 3);
+    // The page sorts by title, so the visible first song is the one that starts, even
+    // though the server answered the library source in id order.
+    expect(
+      [for (final entry in wiring.queue.entries) entry.title],
+      ['Alle Songs', 'Bohne', 'Neutrone (Remix)'],
+    );
+    expect(wiring.queue.filledFrom, 'die ganze Bibliothek');
+    expect(audio.opened.single, '$apiBaseUrl/api/music/8');
+  });
+
   testWidgets('dismissing the phone filter without Apply keeps the library', (
     tester,
   ) async {

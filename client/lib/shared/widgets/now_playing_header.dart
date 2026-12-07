@@ -59,6 +59,7 @@ class _NowPlayingHeaderState extends State<NowPlayingHeader> {
                 size: 88,
                 radius: 12,
                 icon: Icons.music_note,
+                label: title,
               ),
               const SizedBox(width: 14),
               Expanded(

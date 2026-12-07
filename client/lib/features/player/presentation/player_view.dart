@@ -113,15 +113,10 @@ class _PlayerViewState extends State<PlayerView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // A phone has no room for a small card in the middle: the player fills the screen the
-        // way the app does. A wider window gets the centred card the mock shows.
-        final phone = constraints.maxWidth < 600;
-        final width = phone
-            ? constraints.maxWidth - 24
-            : math.min(constraints.maxWidth - 48, 480.0);
-        final height = phone
-            ? constraints.maxHeight - 24
-            : math.min(constraints.maxHeight - 48, width * 1.6);
+        // The shell only draws this view below its sidebar breakpoint, where the player is
+        // the page and not a centred card with an empty frame around it.
+        final width = constraints.maxWidth - 24;
+        final height = constraints.maxHeight - 24;
         // The fixed parts below the cover (title, seek line, transport, extra controls and the
         // queue/share row) are about 315 px tall. The cover takes the rest, and the card scrolls
         // when the window is shorter than that, so a landscape phone keeps every control instead
@@ -230,11 +225,21 @@ class _PlayerViewState extends State<PlayerView> {
               border: Border.all(color: DreamTokens.of(context).border),
             ),
             child: Center(
-              child: Icon(
-                Icons.music_note,
-                size: 64,
-                color: DreamTokens.of(context).textMuted,
-              ),
+              child: title == null
+                  ? Icon(
+                      Icons.music_note,
+                      size: 64,
+                      color: DreamTokens.of(context).textMuted,
+                    )
+                  : Text(
+                      String.fromCharCode(
+                        title.trim().isEmpty ? 63 : title.trim().runes.first,
+                      ).toUpperCase(),
+                      style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                        fontSize: 96,
+                        color: DreamTokens.of(context).accentText,
+                      ),
+                    ),
             ),
           ),
         ),

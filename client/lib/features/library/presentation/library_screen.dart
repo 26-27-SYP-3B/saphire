@@ -9,6 +9,7 @@ import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_audio.dart';
 import '../../../shared/domain/track.dart';
+import '../../../shared/utils/snack.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
 import '../../../shared/widgets/dream.dart';
@@ -100,6 +101,8 @@ class LibraryScreen extends StatefulWidget {
     this.localLibrary,
     this.initialTrackId,
     this.initialView,
+    this.initialAlbum,
+    this.initialArtist,
   });
 
   final LibraryRepository library;
@@ -127,6 +130,11 @@ class LibraryScreen extends StatefulWidget {
   /// The chip a link picked: `albums`, `artists`, `local` or `playlists`. Null opens the songs.
   final String? initialView;
 
+  /// An album or artist a link picked. The songs view opens with that filter applied, which is
+  /// what a search result or a home card means when it names a collection.
+  final String? initialAlbum;
+  final String? initialArtist;
+
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
@@ -138,6 +146,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   late final LocalLibrary _local = widget.localLibrary ?? LocalLibrary();
 
   String _sort = sortKeys.first;
+  bool _sortAscending = true;
   LibraryView _view = LibraryView.songs;
   bool _grid = false;
   List<Track> _tracks = [];
@@ -182,6 +191,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       'local' => LibraryView.local,
       _ => LibraryView.songs,
     };
+    final album = widget.initialAlbum?.trim();
+    final artist = widget.initialArtist?.trim();
+    if (album != null && album.isNotEmpty) {
+      _view = LibraryView.songs;
+      _filters['Album'] = {album};
+    } else if (artist != null && artist.isNotEmpty) {
+      _view = LibraryView.songs;
+      _filters['Interpret'] = {artist};
+    }
     if (!_settings.localMode) {
       _load();
       _loadPlaylists();
@@ -355,7 +373,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _control(Future<void> Function() action) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      // A failed read keeps its retry; every other message belongs to the action before.
+      if (!_noteIsReadError) _note = null;
+    });
     try {
       await action();
     } on QueueException catch (error) {
@@ -384,17 +406,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await widget.player.playCurrent();
   });
 
+  /// Plays the library through the shared queue. The queue endpoint has a library source, so
+  /// this is one request for the whole list, not one append per song.
+  ///
+  /// The server answers that source in id order; the page shows another order. The mirror is
+  /// rearranged to what is on screen before it starts, so the first song is the one the person
+  /// sees first. The server order stays what it is — reordering has no endpoint yet — but this
+  /// device plays the visible order.
+  Future<void> _playAll({bool shuffle = false}) => _control(() async {
+    final visible = _visible();
+    final serverTracks = [
+      for (final track in visible)
+        if (!track.isLocal) track,
+    ];
+    final localOnly = _settings.localMode || _view == LibraryView.local;
+    final localTracks = [
+      for (final track in visible)
+        if (track.isLocal) track.toLocalTrack(),
+    ];
+
+    if (localOnly || serverTracks.isEmpty) {
+      if (localTracks.isEmpty) {
+        if (mounted) {
+          setState(() => _note = 'Die Bibliothek ist noch leer.');
+        }
+        return;
+      }
+      final order = [...localTracks];
+      if (shuffle) order.shuffle();
+      _local.setQueue(order, fromName: QueueSource.library().describe());
+      widget.player.shuffle = shuffle;
+      await widget.player.playLocalQueue(order);
+      return;
+    }
+
+    final source = await widget.queues.fill(QueueSource.library());
+    final byId = {for (final entry in source) entry.trackId: entry};
+    final ordered = <QueueEntry>[
+      for (final track in serverTracks) ?byId.remove(track.id),
+      // A row the page does not show (a read that raced the play) is still in the queue.
+      ...byId.values,
+    ];
+    if (shuffle) ordered.shuffle();
+    widget.queue.fill(ordered, fromName: QueueSource.library().describe());
+    widget.player.shuffle = shuffle;
+    await widget.player.playCurrent();
+  });
+
   Future<void> _addToQueue(Track track) => _control(() async {
     if (track.isLocal) {
       _local.addToQueue(track.toLocalTrack());
       await widget.player.syncLocalQueue(_local.queue);
       if (mounted) {
-        setState(() => _note = '${track.title} in die Warteschlange gelegt.');
+        showAppSnack(context, '${track.title} in die Warteschlange gelegt.');
       }
       return;
     }
     final entry = await widget.queues.append(track.id);
-    if (mounted) widget.queue.append(entry.asManual());
+    if (!mounted) return;
+    widget.queue.append(entry.asManual());
+    showAppSnack(context, '${track.title} in die Warteschlange gelegt.');
   });
 
   Future<void> _addToPlaylist(Track track, String? value) async {
@@ -420,8 +491,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (playlist == null) return;
         _local.addToPlaylist(playlist, track.toLocalTrack());
         if (mounted) {
-          setState(
-            () => _note = 'Song zur Playlist „${playlist!.name}“ hinzugefügt.',
+          showAppSnack(
+            context,
+            'Song zur Playlist „${playlist.name}“ hinzugefügt.',
           );
         }
         return;
@@ -436,9 +508,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       final song = await widget.playlists.addSong(id, track.id);
       if (mounted) {
-        setState(
-          () => _note =
-              'Song an Position ${song.position} zur Playlist hinzugefügt.',
+        showAppSnack(
+          context,
+          'Song an Position ${song.position} zur Playlist hinzugefügt.',
         );
       }
     });
@@ -457,7 +529,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   String _filterValue(Track track, String category) => switch (category) {
     'Interpret' =>
       track.artist.trim().isEmpty ? unknownFilter : track.artist.trim(),
-    'Album' => track.album.isEmpty ? unknownFilter : track.album,
+    'Album' => track.album.trim().isEmpty ? unknownFilter : track.album.trim(),
     'Genre' => track.genre.isEmpty ? unknownFilter : track.genre,
     _ => track.year == 0 ? unknownFilter : '${track.year}',
   };
@@ -596,7 +668,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           return byTitle != 0 ? byTitle : a.id.compareTo(b.id);
         });
     }
-    return rows;
+    return _sortAscending ? rows : rows.reversed.toList();
   }
 
   /// The groups of the album and artist views. The songs are the same ones the list shows, so
@@ -605,7 +677,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final groups = <String, _Group>{};
     for (final track in _all()) {
       final name = switch (view) {
-        LibraryView.albums => track.album.isEmpty ? unknownFilter : track.album,
+        LibraryView.albums =>
+          track.album.trim().isEmpty ? unknownFilter : track.album.trim(),
         _ => _artistOf(track).isEmpty ? unknownFilter : _artistOf(track),
       };
       groups.putIfAbsent(name, () => _Group(name)).add(track);
@@ -638,6 +711,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final rows = _visible();
     final total = _tracks.length + _local.tracks.length;
     final shownTotal = _view == LibraryView.local
@@ -743,9 +817,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 ],
                               ),
                       ),
+                      if (songsView && !phone && !filtering && !searching) ...[
+                        if (MediaQuery.sizeOf(context).width >= 1100)
+                          FilledButton.icon(
+                            onPressed: rows.isEmpty || _busy
+                                ? null
+                                : () => _playAll(),
+                            icon: const Icon(Icons.play_arrow, size: 18),
+                            label: const Text('Abspielen'),
+                          )
+                        else
+                          IconButton.filled(
+                            tooltip: 'Alle Songs abspielen',
+                            onPressed: rows.isEmpty || _busy
+                                ? null
+                                : () => _playAll(),
+                            icon: const Icon(Icons.play_arrow),
+                          ),
+                        IconButton.filledTonal(
+                          tooltip: 'Zufällig abspielen',
+                          onPressed: rows.isEmpty || _busy
+                              ? null
+                              : () => _playAll(shuffle: true),
+                          icon: const Icon(Icons.shuffle, size: 18),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       if (!_settings.localMode &&
                           MediaQuery.sizeOf(context).width >= 600)
                         FilledButton.tonal(
+                          // A tonal button reads as secondary; without its own colours the
+                          // filled-button theme would paint it in the same accent as Play.
+                          style: FilledButton.styleFrom(
+                            backgroundColor: t.bgRaised,
+                            foregroundColor: t.text,
+                          ),
                           onPressed: _loading || _picking || _uploading
                               ? null
                               : _upload,
@@ -754,7 +860,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ),
                         ),
                       const SizedBox(width: 8),
-                      IconButton.filled(
+                      IconButton.filledTonal(
                         tooltip: 'Hinzufügen',
                         onPressed: _showAddSheet,
                         icon: const Icon(Icons.add),
@@ -817,6 +923,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onPressed: () => setState(() => _grid = !_grid),
                         icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
                       ),
+                      if (songsView && !phone)
+                        IconButton(
+                          tooltip: 'Sortierung umdrehen',
+                          onPressed: () =>
+                              setState(() => _sortAscending = !_sortAscending),
+                          // One icon for both directions: "Hinzugefügt am" starts newest
+                          // first, so an up/down arrow would lie for one of the keys.
+                          icon: const Icon(Icons.swap_vert, size: 20),
+                        ),
                     ],
                   ),
                 ),
@@ -1080,7 +1195,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             IconButton(
               tooltip: 'Abspielen',
               onPressed: _busy ? null : () => _play(track),
-              icon: TrackArt(cover: track.cover, size: 44),
+              icon: TrackArt(cover: track.cover, size: 44, label: track.title),
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -1089,6 +1204,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 children: [
                   Row(
                     children: [
+                      if (current) ...[
+                        Icon(Icons.graphic_eq, size: 16, color: t.accentText),
+                        const SizedBox(width: 6),
+                      ],
                       Flexible(
                         child: Text(
                           track.title,
@@ -1148,6 +1267,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   cover: track.cover,
                   size: constraints.maxWidth,
                   radius: 12,
+                  label: track.title,
                 ),
               ),
             ),
@@ -1327,6 +1447,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 size: constraints.maxWidth,
                 radius: 8,
                 icon: Icons.queue_music,
+                label: name,
               ),
             ),
           ),
@@ -1388,6 +1509,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             cover: group.cover,
             size: 48,
             icon: view == LibraryView.albums ? Icons.album : Icons.person,
+            label: group.name,
           ),
           title: Text(group.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
@@ -1418,6 +1540,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 size: constraints.maxWidth,
                 radius: 8,
                 icon: view == LibraryView.albums ? Icons.album : Icons.person,
+                label: group.name,
               ),
             ),
           ),

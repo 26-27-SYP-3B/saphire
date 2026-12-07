@@ -741,7 +741,7 @@ void main() {
       },
     );
 
-    await tester.tap(find.byTooltip('Warteschlange leeren'));
+    await tester.tap(find.byTooltip('Eigene Songs entfernen'));
     await tester.pumpAndSettle();
 
     expect(adapter.lastOptions?.method, 'DELETE');
@@ -1285,7 +1285,7 @@ void main() {
         localLibrary: local,
       );
 
-      await tester.tap(find.byTooltip('Warteschlange leeren'));
+      await tester.tap(find.byTooltip('Eigene Songs entfernen'));
       await tester.pumpAndSettle();
 
       expect(row(tester, 'c.mp3'), findsNothing);

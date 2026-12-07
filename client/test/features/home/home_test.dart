@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:saphire_client/app/router.dart';
@@ -668,6 +668,17 @@ void main() {
     expect(wiring.player.localTitle, 'song.mp3');
     expect(audio.opened, hasLength(1));
     expect(audio.played, hasLength(2));
+  });
+
+  testWidgets('F1 shows the keyboard shortcut overview', (tester) async {
+    await openHome(tester);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.f1);
+    await tester.pumpAndSettle();
+
+    // The sidebar has the same label; the dialog adds its title.
+    expect(find.text('Tastenkürzel'), findsWidgets);
+    expect(find.text('Abspielen oder pausieren'), findsOneWidget);
   });
 
   // A local song can be put into the local queue without a server. It is stored with the
