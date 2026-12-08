@@ -5,14 +5,16 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use saphire_server::{app, staticfiles};
 
-/// The page the tests serve: three files in a folder of their own, so a test can tell the page
+/// The page the tests serve: a few files in a folder of their own, so a test can tell the app
 /// apart from a file that is not there. The app is rebuilt with this folder, because the tests
 /// then know exactly what is being served.
 fn page(test: &mut common::Test, dir: &tempfile::TempDir) {
     for (name, content) in [
-        ("index.html", "<!doctype html><title>Saphire dev console</title>"),
-        ("app.js", "console.log(\"dev console\");"),
+        ("index.html", "<!doctype html><title>Saphire</title>"),
+        ("app.js", "console.log(\"Saphire\");"),
         ("style.css", "body { color: #111; }"),
+        ("logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+        ("font.ttf", "not really a font"),
     ] {
         std::fs::write(dir.path().join(name), content).expect("write the file");
     }
@@ -27,12 +29,15 @@ async fn the_page_answers_its_own_files_and_refuses_what_is_not_there() {
     page(&mut test, &dir);
 
     let cases = [
+        ("/", StatusCode::OK, "text/html"),
         ("/static/", StatusCode::OK, "text/html"),
         // The index file redirects to its folder, so the page has one address. The test below
         // checks where it redirects to.
         ("/static/index.html", StatusCode::MOVED_PERMANENTLY, ""),
         ("/static/app.js", StatusCode::OK, "javascript"),
         ("/static/style.css", StatusCode::OK, "css"),
+        ("/static/logo.svg", StatusCode::OK, "image/svg+xml"),
+        ("/static/font.ttf", StatusCode::OK, "font/ttf"),
         ("/static/missing.html", StatusCode::NOT_FOUND, ""),
     ];
 
@@ -97,28 +102,40 @@ async fn the_page_does_not_take_over_an_api_path() {
         reply.body
     );
 
-    // Only GET serves the page.
-    let reply = common::post(&test, "/static/", "{}", "").await;
-    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "POST /static/ -> {} ({})", reply.status, reply.body);
+    // Only GET serves the page, at both of its addresses.
+    for path in ["/", "/static/"] {
+        let reply = common::post(&test, path, "{}", "").await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "POST {path} -> {} ({})", reply.status, reply.body);
+    }
 
     // The page itself still answers.
-    let reply = common::get(&test, "/static/", "").await;
-    assert_eq!(reply.status, StatusCode::OK, "GET /static/ -> {} ({})", reply.status, reply.body);
+    for path in ["/", "/static/"] {
+        let reply = common::get(&test, path, "").await;
+        assert_eq!(reply.status, StatusCode::OK, "GET {path} -> {} ({})", reply.status, reply.body);
+    }
 }
 
-// The page is mounted under a prefix, so its links must be relative to the page. An absolute
-// "/app.js" is outside the mount: the browser gets the 404 as text/plain and refuses to run the
-// script, so the page loads and does nothing.
+// The app has two addresses, "/" and "/static/". A base element points the app's assets at
+// the static folder from both, and every other link stays relative so neither address has to
+// know which one the browser used.
 #[tokio::test]
-async fn the_page_links_stay_relative() {
+async fn the_page_has_one_asset_base_and_relative_links() {
     let page = std::fs::read_to_string(common::page_file("index.html")).expect("read the page");
+
+    assert!(
+        page.contains("<base href=\"/static/\">"),
+        "the page needs a base pointing at its asset folder",
+    );
 
     for marker in ["href=\"", "src=\""] {
         for (index, _) in page.match_indices(marker) {
             let link = page[index + marker.len()..].split('"').next().unwrap_or_default();
+            if link == "/static/" {
+                continue;
+            }
             assert!(
                 !link.starts_with('/'),
-                "link {link:?} is absolute; it must be relative to the page so it resolves under the mount",
+                "link {link:?} is absolute; it must be relative to the page so it resolves under both app addresses",
             );
         }
     }

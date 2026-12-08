@@ -9,15 +9,14 @@ use axum::Router;
 
 use crate::respond;
 
-/// The folder the development frontend is served from, relative to the folder the server is
-/// started from (`just run` inside `server/`). Nothing here is compiled into the binary, so
-/// editing a file and reloading the page is enough.
+/// The folder the frontend is served from, relative to the folder the server is started from
+/// (`just run` inside `server/`). Nothing here is compiled into the binary, so editing a file
+/// and reloading the page is enough.
 pub const STATIC_DIR: &str = "static";
 
-/// The prefix the page is mounted under. It is mounted under its own prefix rather than at
-/// "/": a route for "/" is a wildcard in the Go version, so it would also answer `/api/*`
-/// for a method no endpoint serves, and a wrong-method request would then get the page's plain
-/// text 404 instead of the 405 the API documents.
+/// The page is served at the root and at this prefix: the root is the app's address, while
+/// the files keep one folder. An explicit prefix is also what keeps a path the API owns out
+/// of the page handler.
 pub const MOUNT: &str = "/static";
 
 #[derive(Clone)]
@@ -27,6 +26,10 @@ pub struct StaticState {
 
 pub fn routes(dir: &str) -> Router {
     Router::new()
+        // The app answers the root itself; `/static/` stays the folder's own address so a
+        // page opened there still resolves its relative assets.
+        .route("/", get(handle))
+        .route("/index.html", get(handle))
         .route(MOUNT, get(handle))
         .route(&format!("{MOUNT}/"), get(handle))
         .route(&format!("{MOUNT}/{{*rest}}"), get(handle))
@@ -72,7 +75,14 @@ pub async fn handle(State(state): State<StaticState>, req: Request) -> Response 
     let length = metadata.len().to_string();
     respond::with_body(
         StatusCode::OK,
-        &[("content-type", content_type(&file)), ("content-length", length.as_str())],
+        &[
+            ("content-type", content_type(&file)),
+            ("content-length", length.as_str()),
+            // The page is edited and reloaded; the browser must see the new file on the next
+            // load instead of a stale copy. The font and logo are small enough for this to be
+            // the simpler rule.
+            ("cache-control", "no-cache"),
+        ],
         Body::from(bytes),
     )
 }
@@ -125,7 +135,14 @@ fn content_type(target: &path::Path) -> &'static str {
         Some("html") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
-        Some("json") => "application/json",
+        Some("json") | Some("webmanifest") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("ttf") => "font/ttf",
+        Some("woff2") => "font/woff2",
+        Some("wasm") => "application/wasm",
+        Some("map") => "application/json",
         _ => "text/plain; charset=utf-8",
     }
 }

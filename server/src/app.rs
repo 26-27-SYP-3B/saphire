@@ -5,7 +5,6 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware::{from_fn, Next};
 use axum::response::Response;
-use axum::routing::get;
 use axum::Router;
 
 use crate::{cors, db, login, music, playlist, queue, ratelimit, register, respond, session, state, staticfiles};
@@ -68,15 +67,13 @@ pub fn app(db: &db::Db, library: &str, static_dir: &str, limiters: &Limiters) ->
         .merge(playlist::routes(state::state(db, limiters.playlist.clone(), library)))
         .merge(queue::routes(state::state(db, limiters.queue.clone(), library)))
         .merge(staticfiles::routes(static_dir))
-        .route("/", get(root))
         // A path no route owns is answered here rather than by an empty router fallback, so it
         // gives the same plain text 404 the page folder gives for a missing file. A wrong method
         // is not affected: the method router keeps the `Allow` answer the endpoints document.
         .fallback(unknown_path);
 
-    // The page is mounted under its own prefix so it cannot take over a path an API route
-    // owns, and the root is the exact root rather than a wildcard: a wrong-method request to an
-    // endpoint keeps the method answer the API documents.
+    // The page owns the exact root and its own file prefix, never a wildcard: an API path and
+    // a wrong-method request to an endpoint keep the answers the API documents.
     router
         // A path that needs cleaning is answered with the redirect before a handler is chosen, so
         // a ".." element is resolved as part of the path and cannot select a file above the
@@ -87,10 +84,6 @@ pub fn app(db: &db::Db, library: &str, static_dir: &str, limiters: &Limiters) ->
         .layer(from_fn(cors::middleware))
 }
 
-/// Forwards a browser tab opened at the root to the page.
-async fn root() -> Response {
-    respond::redirect(StatusCode::MOVED_PERMANENTLY, "/static/")
-}
 
 /// What a path no endpoint owns gets: the plain text 404, because there is no endpoint here that
 /// could have failed and therefore no error shape to answer with.

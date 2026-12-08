@@ -1,463 +1,2637 @@
-// Saphire dev console. Plain JavaScript, no framework.
-//
-// The page is served by main.go, so every request goes to the page's own origin
-// and nothing needs a base URL. Fields are sent exactly as typed: the server is
-// the trust boundary, and the purpose of this page is to see what it answers.
+import { ApiError, createApi } from "./api.js";
+import { icon } from "./icons.js";
+import * as ui from "./ui.js";
+import * as views from "./views.js";
+
+const SESSION_KEY = "saphire.session";
+const LIKES_KEY = "saphire.likes";
+const VOLUME_KEY = "saphire.volume";
+// The server refuses a queue with more entries; the page offers no action it knows will fail.
+const QUEUE_LIMIT = 200;
 
 const state = {
-  // The token is kept for this tab only, so a fresh tab starts without a session.
-  token: sessionStorage.getItem("saphire.token") || "",
-  expiresAt: Number(sessionStorage.getItem("saphire.expires_at") || 0),
+  session: loadSession(),
   user: null,
+  tracks: [],
+  playlists: [],
+  queue: [],
+  queueIndex: -1,
+  queueOrigin: null,
+  originTracks: [],
+  manualPositions: new Set(),
+  history: [],
+  loading: false,
+  libraryError: null,
+  library: {
+    view: "songs",
+    query: "",
+    sort: "title",
+    asc: true,
+    grid: false,
+    filtersOpen: false,
+    filters: { artist: [], album: [], genre: [], year: [] },
+  },
+  searchQuery: "",
+  searchShowAll: false,
+  route: "home",
+  playlistId: null,
+  playlistDetail: null,
+  playlistLoading: false,
+  playlistError: null,
+  playlistErrorStatus: 0,
+  queueOpen: false,
+  queueTab: "queue",
+  queueLocal: false,
+  queueQuery: "",
+  playing: false,
+  position: 0,
+  duration: 0,
+  volume: loadVolume(),
+  shuffle: false,
+  repeat: false,
+  liked: loadLikes(),
+  themeChoice: ui.themeChoice(),
+  topbarBuilt: false,
+  authMode: "login",
+  authError: "",
+  authBusy: false,
+  authChecking: false,
+  seeking: false,
+  audioTrackId: null,
+  uploads: [],
+  pickerQuery: "",
+  pickerPlaylistId: null,
+  lastVolume: loadVolume() || 0.8,
 };
 
-// A cap so a long testing session cannot grow the page without limit.
-const maxLogEntries = 100;
+const api = createApi(() => state.session);
+// A response that started before a logout or a newer intent must not write into the page:
+// the generations make that late answer a no-op instead of another user's data.
+let playbackGeneration = 0;
+let playlistGeneration = 0;
+let sessionGeneration = 0;
+// Only a newer fill (or a logout) cancels an older fill. A selection is handled by reconciling
+// with the server queue instead, because the fill already replaced that queue.
+let fillGeneration = 0;
+// The library filters the address owns are cleared when the next library visit follows one
+// that named an album or artist. The flags survive a detour through Home or Search.
+let lastLibraryNarrowed = false;
+// Bumped whenever the queue actually changes, so a refresh that started earlier cannot apply a
+// pre-fill snapshot over the new queue.
+let queueGeneration = 0;
+// A read must not apply while a remove/clear write is in flight, or the same row could be
+// taken out twice after a refresh that already saw the delete.
+let queueWrites = 0;
+const audio = new Audio();
+audio.preload = "metadata";
+audio.volume = state.volume;
 
-const $ = (id) => document.getElementById(id);
+const app = {
+  state,
+  albums,
+  artists,
+  trackById,
+  trackForEntry,
+  trackTitle,
+  isCurrentTrack,
+  isCurrentEntry,
+  isLikedTrack,
+  isLikedCurrent,
+  currentEntry,
+  currentTrack,
+  visibleTracks,
+  filterOptions,
+  isFilterSelected,
+  activeFilterCount,
+  searchResults,
+  searchAlbums,
+  searchArtists,
+  queueSuggestions,
+  playlistTracks,
+  queueLimit: QUEUE_LIMIT,
+};
 
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.textContent = text;
-  return node;
+window.saphireApp = app;
+
+/* ======================================================================
+   Boot and session
+   ====================================================================== */
+
+function boot() {
+  ui.applyTheme(state.themeChoice);
+  bindStaticEvents();
+  watchSystemTheme();
+  setAuthMode("login", { focus: false });
+  if (!state.session) {
+    showAuth();
+    return;
+  }
+  restoreSession();
 }
 
-// Status colours follow the status ranges in api-docs.md, so a rate limit and a
-// server error do not look the same on the page. A null status is something the
-// page itself refused to send; 0 is a request that got no answer at all.
-function statusClass(status) {
-  if (status === null) return "local";
-  if (status === 0) return "unreachable";
-  if (status < 300) return "ok";
-  if (status === 429) return "rate-limited";
-  if (status < 500) return "client-error";
-  return "server-error";
-}
-
-function statusLabel(status) {
-  if (status === null) return "not sent";
-  if (status === 0) return "no answer";
-  return String(status);
-}
-
-function parseJSON(text) {
+async function restoreSession() {
+  state.authChecking = true;
+  state.authError = "";
+  showAuth();
   try {
-    return JSON.parse(text);
+    state.user = await api.me();
+    state.authChecking = false;
+    showApp();
+    await loadData();
+    applyRoute({ initial: true });
   } catch (error) {
-    return null; // an answer that is not JSON stays an answer, not a crash
+    state.authChecking = false;
+    if (error.status === 401) {
+      saveSession(null);
+      state.session = null;
+      state.authError = "Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.";
+    } else {
+      state.authError = error.message;
+    }
+    showAuth();
   }
 }
 
-function prettyBody(text) {
-  const value = parseJSON(text);
-  return value === null ? text : JSON.stringify(value, null, 2);
-}
-
-function addEntry({ status, method, path, ms, text, curl, retryAfter }) {
-  const entry = el("li", "entry " + statusClass(status));
-
-  const head = el("p", "entry-head");
-  head.append(
-    el("span", "status", statusLabel(status)),
-    el("span", "method", method),
-    el("span", "path", path),
-    el("span", "ms", ms + " ms")
-  );
-  entry.append(head);
-
-  if (retryAfter) entry.append(el("p", "retry", "Retry-After: " + retryAfter + " s"));
-
-  entry.append(el("pre", "body", prettyBody(text)));
-
-  // The same request written as curl, because api-docs.md is checked with curl.
-  if (curl) entry.append(el("p", "curl", "curl " + curl));
-
-  // Newest first: the request you just made is the one you are looking at.
-  // Text is set through textContent, so a title the server echoed back cannot
-  // become markup here.
-  const log = $("log");
-  log.prepend(entry);
-  while (log.children.length > maxLogEntries) log.lastChild.remove();
-}
-
-// One request, logged as the server answered it. Returns null when the server
-// could not be reached at all — that is the only failure with no status code.
-async function send(method, path, { body, curl, headers = {}, useToken = true }) {
-  const requestHeaders = { ...headers };
-  if (useToken && state.token) requestHeaders.Authorization = "Bearer " + state.token;
-
-  const started = performance.now();
-  let response;
+async function loadData() {
+  if (!state.user) return;
+  const generation = sessionGeneration;
+  const queueVersion = queueGeneration;
+  state.loading = true;
+  state.libraryError = null;
+  renderAll();
   try {
-    response = await fetch(path, { method, headers: requestHeaders, body });
+    const [tracks, playlists, queue] = await Promise.all([
+      api.tracks(),
+      api.playlists(),
+      api.queue(),
+    ]);
+    if (generation !== sessionGeneration || !state.user) return;
+    state.tracks = Array.isArray(tracks) ? tracks : [];
+    state.playlists = Array.isArray(playlists) ? playlists : [];
+    if (queueVersion === queueGeneration && queueWrites === 0) {
+      // The loaded queue is not the one the player may still be following; start clean.
+      stopAudio();
+      state.manualPositions.clear();
+      state.queue = (Array.isArray(queue) ? queue : []).map(withManual);
+      state.queueIndex = -1;
+      state.queueOrigin = null;
+      state.originTracks = [];
+      state.queueLocal = false;
+      queueGeneration += 1;
+    }
   } catch (error) {
-    addEntry({
-      status: 0,
-      method,
-      path,
-      ms: Math.round(performance.now() - started),
-      text: "the server is not reachable at " + location.origin,
-      curl,
-    });
-    return null;
-  }
-
-  const ms = Math.round(performance.now() - started);
-  let text = await response.text();
-  // A 204 has no body. Saying so is better than an empty block that looks like the
-  // page lost the answer.
-  if (response.status === 204 && text === "") text = "(no body: a 204 has none)";
-  const retryAfter = response.headers.get("Retry-After");
-  addEntry({ status: response.status, method, path, ms, text, curl, retryAfter });
-  return { status: response.status, text, retryAfter };
-}
-
-function showSession(kind, message) {
-  $("session-state").className = "session-state " + kind;
-  $("session-text").textContent = message;
-}
-
-function renderTokenLine() {
-  const line = $("token-line");
-  if (!state.token) {
-    line.textContent = "no token stored";
-    $("token-expiry").textContent = "";
-    return;
-  }
-
-  line.textContent = state.token;
-
-  if (!state.expiresAt) {
-    $("token-expiry").textContent = "no expiry known — the server only shows one in the login response";
-    return;
-  }
-
-  const left = state.expiresAt - Math.floor(Date.now() / 1000);
-  const when = new Date(state.expiresAt * 1000).toLocaleString();
-  $("token-expiry").textContent = left > 0
-    ? "stored until " + when + " (" + Math.round(left / 60) + " min left)"
-    : "past the stored expiry at " + when + " — the next request shows what the server answers";
-}
-
-// A value quoted for the shell, so a username with a quote in it prints as the
-// same request that was sent.
-function shellQuote(value) {
-  return "'" + value.replace(/'/g, `'\\''`) + "'";
-}
-
-// Only the header that was actually sent: an Authorization line that is not part of
-// the request would change which 401 the server answers.
-function authFlag() {
-  return state.token ? ` -H "Authorization: Bearer ${state.token}"` : "";
-}
-
-function jsonPost(endpoint, payload) {
-  return send("POST", endpoint, {
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    // Register and login are anonymous calls; a stored token would only make the
-    // request look different from the one api-docs.md describes.
-    useToken: false,
-    curl: `-X POST ${location.origin}${endpoint} -d ${shellQuote(JSON.stringify(payload))}`,
-  });
-}
-
-$("register-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  await jsonPost("/api/register", {
-    username: $("register-username").value,
-    password: $("register-password").value,
-  });
-});
-
-$("login-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const payload = { username: $("login-username").value, password: $("login-password").value };
-
-  const result = await jsonPost("/api/login", payload);
-  if (!result || result.status !== 200) return;
-
-  const data = parseJSON(result.text);
-  if (!data) return;
-
-  state.token = data.token;
-  state.expiresAt = data.expires_at;
-  sessionStorage.setItem("saphire.token", state.token);
-  sessionStorage.setItem("saphire.expires_at", String(state.expiresAt));
-  state.user = null;
-  renderTokenLine();
-  showSession("pending", "token stored · session not checked yet");
-});
-
-async function checkSession() {
-  if (!state.token) {
-    showSession("none", "no session");
-    return;
-  }
-
-  const result = await send("GET", "/api/session", {
-    curl: `-X GET ${location.origin}/api/session${authFlag()}`,
-  });
-  if (!result) return;
-
-  if (result.status === 200) {
-    const user = parseJSON(result.text);
-    if (!user) {
-      showSession("bad", "answered 200 with a body that is not JSON");
+    if (generation !== sessionGeneration) return;
+    if (error.status === 401) {
+      logout("Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
       return;
     }
-    state.user = user;
-    showSession("ok", "signed in as " + user.username);
-    return;
-  }
-
-  state.user = null;
-  if (result.status === 429) {
-    showSession("bad", "rate limited, next token in " + result.retryAfter + " s");
-  } else {
-    showSession("bad", "the stored token was refused (" + result.status + ")");
+    state.libraryError = error.message;
+    ui.toast(error.message, { tone: "error" });
+  } finally {
+    if (generation === sessionGeneration) {
+      state.loading = false;
+      if (state.user) renderAll();
+    }
   }
 }
 
-$("check-session").addEventListener("click", checkSession);
-
-$("clear-session").addEventListener("click", () => {
-  state.token = "";
-  state.expiresAt = 0;
-  state.user = null;
-  sessionStorage.removeItem("saphire.token");
-  sessionStorage.removeItem("saphire.expires_at");
-  renderTokenLine();
-  showSession("none", "no session");
-});
-
-$("upload-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-
-  const file = $("upload-file").files[0];
-  if (!file) {
-    addEntry({ status: null, method: "POST", path: "/api/music/upload", ms: 0, text: "no file was chosen, so nothing was sent" });
+async function authenticate(event) {
+  event?.preventDefault();
+  if (state.authBusy) return;
+  const username = document.getElementById("auth-username").value.trim().toLowerCase();
+  const password = document.getElementById("auth-password").value;
+  if (username.length < 3 || username.length > 32) {
+    state.authError = "Der Benutzername muss 3 bis 32 Zeichen haben.";
+    renderAuth();
+    return;
+  }
+  if (password.length < 8) {
+    state.authError = "Das Passwort muss mindestens 8 Zeichen haben.";
+    renderAuth();
     return;
   }
 
-  const form = new FormData();
-  form.append("file", file); // the field name the endpoint requires
-
-  const result = await send("POST", "/api/music/upload", {
-    body: form,
-    curl: `-X POST ${location.origin}/api/music/upload${authFlag()} -F ${shellQuote("file=@" + file.name)}`,
-  });
-
-  if (!result || result.status !== 201) return;
-
-  const track = parseJSON(result.text);
-  if (track) showSession("ok", "uploaded " + track.title + " as " + track.stored_name);
-});
-
-$("list-songs").addEventListener("click", () => {
-  send("GET", "/api/music", { curl: `-X GET ${location.origin}/api/music${authFlag()}` });
-});
-
-// The streaming endpoint is only worth testing when the pieces arrive one by one, so
-// this logs what came in and when instead of the bytes themselves.
-async function streamSong(id, range) {
-  // The id is encoded so the path in the log is the path that was sent.
-  const path = "/api/music/" + encodeURIComponent(id);
-  const started = performance.now();
-
-  const requestHeaders = {};
-  if (state.token) requestHeaders.Authorization = "Bearer " + state.token;
-  // Only sent when typed, so an empty field does not change which answer comes back.
-  if (range) requestHeaders.Range = range;
-
-  let response;
+  state.authBusy = true;
+  state.authError = "";
+  renderAuth();
   try {
-    response = await fetch(path, { headers: requestHeaders });
+    if (state.authMode === "register") {
+      await api.register(username, password);
+    }
+    const login = await api.login(username, password);
+    if (!login || !login.token || !login.stream_token) {
+      throw new ApiError("Der Server hat keine Sitzung zurückgegeben.");
+    }
+    state.session = {
+      token: login.token,
+      streamToken: login.stream_token,
+      expiresAt: Number(login.expires_at || 0),
+    };
+    saveSession(state.session);
+    sessionGeneration += 1;
+    state.user = await api.me();
+    state.authBusy = false;
+    state.authChecking = false;
+    state.authError = "";
+    document.getElementById("auth-password").value = "";
+    showApp();
+    await loadData();
+    if (state.user) applyRoute({ initial: true });
   } catch (error) {
-    addEntry({ status: 0, method: "GET", path, ms: Math.round(performance.now() - started), text: "the server is not reachable at " + location.origin });
+    state.authBusy = false;
+    state.authError = error.message;
+    if (error.status === 401 || error.status === 409) {
+      // The server's message is exact enough; keep the form the user just filled.
+    }
+    renderAuth();
+  }
+}
+
+function showAuth() {
+  document.getElementById("app").hidden = true;
+  document.getElementById("auth").hidden = false;
+  state.topbarBuilt = false;
+  closeQueue();
+  closeFullPlayer();
+  renderAuth();
+}
+
+function showApp() {
+  document.getElementById("auth").hidden = true;
+  document.getElementById("app").hidden = false;
+  state.topbarBuilt = false;
+  renderAll();
+}
+
+function logout(message = "", { resetRoute = false } = {}) {
+  playbackGeneration += 1;
+  playlistGeneration += 1;
+  sessionGeneration += 1;
+  queueGeneration += 1;
+  fillGeneration += 1;
+  saveSession(null);
+  state.session = null;
+  state.user = null;
+  state.tracks = [];
+  state.playlists = [];
+  state.queue = [];
+  state.queueIndex = -1;
+  state.queueOrigin = null;
+  state.originTracks = [];
+  state.manualPositions.clear();
+  state.queueLocal = false;
+  state.history = [];
+  state.libraryError = null;
+  state.playlistDetail = null;
+  state.playlistId = null;
+  state.playlistErrorStatus = 0;
+  state.loading = false;
+  state.authMode = "login";
+  state.authBusy = false;
+  state.authChecking = false;
+  state.authError = message || "";
+  state.searchQuery = "";
+  state.searchShowAll = false;
+  state.library = {
+    view: "songs",
+    query: "",
+    sort: "title",
+    asc: true,
+    grid: false,
+    filtersOpen: false,
+    filters: { artist: [], album: [], genre: [], year: [] },
+  };
+  stopAudio();
+  closeQueue();
+  closeFullPlayer();
+  ui.closeDialog();
+  closePopover();
+  if (resetRoute) {
+    // The next person on this browser starts at home, not on the previous person's playlist.
+    state.route = "home";
+    lastLibraryNarrowed = false;
+    history.replaceState(null, "", `${location.pathname}${location.search}#/home`);
+  }
+  showAuth();
+}
+
+function renderAuth() {
+  const title = document.getElementById("auth-title");
+  const sub = document.getElementById("auth-sub");
+  const form = document.getElementById("auth-form");
+  const toggleWrap = document.querySelector(".auth-switch");
+  const toggle = document.getElementById("auth-toggle");
+  const switchText = document.getElementById("auth-switch-text");
+  const submit = document.getElementById("auth-submit");
+  const error = document.getElementById("auth-error");
+  const username = document.getElementById("auth-username");
+  const password = document.getElementById("auth-password");
+  if (!title) return;
+
+  if (state.authChecking) {
+    title.textContent = "Willkommen zurück";
+    sub.textContent = "Deine Sitzung wird geprüft …";
+    form.hidden = true;
+    toggleWrap.hidden = true;
+    error.hidden = true;
     return;
   }
 
-  const headers = response.headers;
-  // A 206 is a streaming answer too: the parts of a range arrive one by one, so it has
-  // to be read the same way as the whole file.
-  if (response.status !== 200 && response.status !== 206) {
-    addEntry({
-      status: response.status,
-      method: "GET",
-      path,
-      ms: Math.round(performance.now() - started),
-      text: await response.text(),
-      retryAfter: headers.get("Retry-After"),
-      curl: `-X GET ${location.origin}${path}${authFlag()}${rangeFlag(range)}`,
+  form.hidden = false;
+  toggleWrap.hidden = false;
+  const register = state.authMode === "register";
+  title.textContent = register ? "Konto anlegen" : "Anmelden";
+  sub.textContent = register
+    ? "Ein Benutzername, ein Passwort, mehr braucht Saphire nicht."
+    : "Deine Bibliothek, Warteschlange und Playlists auf jedem Gerät.";
+  submit.textContent = state.authBusy
+    ? (register ? "Konto wird angelegt …" : "Wird angemeldet …")
+    : (register ? "Registrieren" : "Anmelden");
+  submit.disabled = state.authBusy;
+  username.disabled = state.authBusy;
+  password.disabled = state.authBusy;
+  password.autocomplete = register ? "new-password" : "current-password";
+  switchText.textContent = register ? "Schon ein Konto?" : "Noch kein Konto?";
+  toggle.textContent = register ? "Anmelden" : "Registrieren";
+  error.hidden = !state.authError;
+  error.textContent = state.authError;
+
+  if (register) {
+    password.setAttribute("minlength", "8");
+  }
+}
+
+function setAuthMode(mode, { focus = true } = {}) {
+  state.authMode = mode;
+  state.authError = "";
+  renderAuth();
+  if (focus) {
+    const input = document.getElementById(mode === "register" ? "auth-username" : "auth-username");
+    input?.focus();
+  }
+}
+
+/* ======================================================================
+   Routing
+   ====================================================================== */
+
+function parseRoute() {
+  let raw = location.hash.replace(/^#/, "");
+  if (!raw || raw === "/") raw = "/home";
+  const [path, queryString] = raw.split("?");
+  const params = new URLSearchParams(queryString || "");
+  const parts = path.split("/").filter(Boolean);
+  if (!parts.length) return { name: "home", params };
+  if (parts[0] === "search") return { name: "search", params };
+  if (parts[0] === "library") return { name: "library", params };
+  if (parts[0] === "playlists") {
+    const id = Number(parts[1]);
+    if (Number.isFinite(id) && id > 0) return { name: "playlist", id, params };
+    return { name: "library", params, view: "playlists" };
+  }
+  return { name: "home", params };
+}
+
+function libraryHash(view) {
+  return view === "songs" ? "#/library" : `#/library?view=${view}`;
+}
+
+function clearUrlNarrowing(key = "") {
+  const raw = location.hash.replace(/^#/, "");
+  if (!raw.startsWith("/library")) return;
+  const [path, queryString] = raw.split("?");
+  const params = new URLSearchParams(queryString || "");
+  if (!params.has("album") && !params.has("artist")) return;
+  if (key === "album" || key === "artist") params.delete(key);
+  else {
+    params.delete("album");
+    params.delete("artist");
+  }
+  const suffix = params.toString();
+  history.replaceState(
+    null,
+    "",
+    `${location.pathname}${location.search}#${path}${suffix ? `?${suffix}` : ""}`,
+  );
+  lastLibraryNarrowed = params.has("album") || params.has("artist");
+}
+
+function navigate(path, { replace = false } = {}) {
+  const target = path.startsWith("#") ? path : `#${path}`;
+  if (location.hash === target) {
+    applyRoute();
+    return;
+  }
+  if (replace) {
+    history.replaceState(null, "", `${location.pathname}${location.search}${target}`);
+    applyRoute();
+  } else {
+    location.hash = target;
+  }
+}
+
+function applyRoute({ initial = false } = {}) {
+  if (!state.user) return;
+  // A fresh login has no hash yet; give the app one address so a reload lands in the same view.
+  if (!location.hash) {
+    history.replaceState(null, "", `${location.pathname}${location.search}#/home`);
+  }
+  const route = parseRoute();
+  state.route = route.name;
+  state.playlistId = route.name === "playlist" ? route.id : null;
+
+  if (route.name === "library") {
+    const view = route.params.get("view");
+    const album = route.params.get("album");
+    const artist = route.params.get("artist");
+    const known = ["songs", "playlists", "albums", "artists"].includes(view);
+    const narrowed = Boolean(album || artist);
+    const leftNarrowedView = lastLibraryNarrowed;
+    state.library.view = narrowed
+      ? "songs"
+      : route.view === "playlists"
+        ? "playlists"
+        : known
+          ? view
+          : "songs";
+    // The address owns the album/artist narrowing and the tab. The panel filters (genre,
+    // year) and the song search are not in the address, so navigating the library must not
+    // throw them away; only opening one album or artist starts a fresh narrowed view, and
+    // only an address that named an album/artist clears that filter on the way back.
+    state.library.filters = {
+      ...state.library.filters,
+      artist: narrowed ? (artist ? [artist] : []) : leftNarrowedView ? [] : state.library.filters.artist,
+      album: narrowed ? (album ? [album] : []) : leftNarrowedView ? [] : state.library.filters.album,
+      ...(narrowed ? { genre: [], year: [] } : {}),
+    };
+    if (narrowed) state.library.query = "";
+    state.library.filtersOpen = false;
+    lastLibraryNarrowed = narrowed;
+  }
+
+  closePopover();
+  const viewElement = document.getElementById("view");
+  if (viewElement) viewElement.scrollTop = 0;
+  if (route.name === "playlist") {
+    const loaded = state.playlistDetail && state.playlistDetail.id === route.id;
+    if (loaded && !state.playlistLoading) {
+      renderAll();
+    } else {
+      loadPlaylist(route.id);
+    }
+    return;
+  }
+
+  state.playlistDetail = null;
+  state.playlistError = null;
+  renderAll();
+
+  if (route.name === "search" && !initial) {
+    // A route change into search should put the cursor where the person will type.
+    const input = document.getElementById("global-search");
+    input?.focus();
+  }
+  if (initial) {
+    const input = document.getElementById("global-search");
+    if (route.name === "search") input?.focus();
+  }
+}
+
+async function loadPlaylist(id) {
+  const generation = ++playlistGeneration;
+  const session = sessionGeneration;
+  state.playlistId = id;
+  state.playlistLoading = true;
+  state.playlistDetail = null;
+  state.playlistError = null;
+  state.playlistErrorStatus = 0;
+  renderAll();
+  try {
+    const detail = await api.playlist(id);
+    if (generation !== playlistGeneration || session !== sessionGeneration) return;
+    state.playlistDetail = detail;
+  } catch (error) {
+    if (generation !== playlistGeneration || session !== sessionGeneration) return;
+    if (error.status === 401) {
+      logout("Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
+      return;
+    }
+    state.playlistError = error.message;
+    state.playlistErrorStatus = error.status || 0;
+  }
+  state.playlistLoading = false;
+  renderAll();
+}
+
+function refreshPlaylistDetail() {
+  if (state.playlistId) loadPlaylist(state.playlistId);
+}
+
+/* ======================================================================
+   Derived data
+   ====================================================================== */
+
+function trackById(id) {
+  const numeric = Number(id);
+  return state.tracks.find((track) => track.id === numeric) || null;
+}
+
+function trackForEntry(entry) {
+  const library = trackById(entry.track_id);
+  if (!library) {
+    return {
+      id: entry.track_id,
+      title: entry.title || `Song ${entry.track_id}`,
+      artist: entry.artist || "",
+      album: entry.album || "",
+      duration_ms: entry.duration_ms || 0,
+      uploaded_at: 0,
+    };
+  }
+  return {
+    ...library,
+    title: entry.title || library.title,
+    artist: entry.artist || library.artist,
+    duration_ms: entry.duration_ms || library.duration_ms,
+  };
+}
+
+function trackTitle(track) {
+  return track?.title || "";
+}
+
+function currentEntry() {
+  return state.queue[state.queueIndex] || null;
+}
+
+function currentTrack() {
+  const entry = currentEntry();
+  return entry ? trackForEntry(entry) : null;
+}
+
+function isCurrentEntry(entry) {
+  const current = currentEntry();
+  if (!current || !entry) return false;
+  return current === entry || (
+    current.track_id === entry.track_id &&
+    current.position === entry.position
+  );
+}
+
+function isCurrentTrack(track, entry = null) {
+  if (!track) return false;
+  if (entry) {
+    return state.queueIndex >= 0 && entry.track_id === track.id && isCurrentEntry(entry);
+  }
+  const current = currentEntry();
+  return Boolean(current && current.track_id === track.id);
+}
+
+function likeKey(track) {
+  return track?.id != null ? `server:${track.id}` : "";
+}
+
+function isLikedTrack(track) {
+  return Boolean(track && state.liked.has(likeKey(track)));
+}
+
+function isLikedCurrent() {
+  return isLikedTrack(currentTrack());
+}
+
+function albums() {
+  const groups = new Map();
+  for (const track of state.tracks) {
+    const name = (track.album || "").trim() || "Unbekannt";
+    const known = groups.get(name);
+    if (!known) {
+      groups.set(name, {
+        name,
+        artist: ui.artistOf(track),
+        count: 1,
+        first: track,
+      });
+    } else {
+      known.count += 1;
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+
+function artists() {
+  const groups = new Map();
+  for (const track of state.tracks) {
+    const name = ui.artistOf(track);
+    const known = groups.get(name);
+    if (known) known.count += 1;
+    else groups.set(name, { name, count: 1 });
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+
+function libraryFilterValue(track, key) {
+  if (key === "artist") return ui.artistOf(track);
+  if (key === "album") return (track.album || "").trim() || "Unbekannt";
+  if (key === "genre") return (track.genre || "").trim() || "Unbekannt";
+  return track.year ? String(track.year) : "Unbekannt";
+}
+
+function matchesFilters(track) {
+  for (const [key, values] of Object.entries(state.library.filters)) {
+    if (!values.length) continue;
+    if (!values.includes(libraryFilterValue(track, key))) return false;
+  }
+  return true;
+}
+
+function sortedTracks(tracks) {
+  return [...tracks].sort((a, b) => {
+    const byTitle = a.title.localeCompare(b.title, "de", { sensitivity: "base" });
+    return byTitle || a.id - b.id;
+  });
+}
+
+function visibleTracks() {
+  const query = state.library.query.trim().toLowerCase();
+  let rows = state.tracks.filter((track) => {
+    if (query) {
+      const haystack = `${track.title} ${track.artist || ""} ${track.album || ""}`.toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return matchesFilters(track);
+  });
+  rows = [...rows];
+  const direction = state.library.asc ? 1 : -1;
+  rows.sort((a, b) => {
+    let result = 0;
+    if (state.library.sort === "artist") {
+      result = ui.artistOf(a).localeCompare(ui.artistOf(b), "de", { sensitivity: "base" });
+      if (!result) result = a.title.localeCompare(b.title, "de", { sensitivity: "base" });
+    } else if (state.library.sort === "uploaded") {
+      result = (b.uploaded_at || 0) - (a.uploaded_at || 0);
+      if (!result) result = b.id - a.id;
+    } else {
+      result = a.title.localeCompare(b.title, "de", { sensitivity: "base" });
+      if (!result) result = a.id - b.id;
+    }
+    return result * direction;
+  });
+  return rows;
+}
+
+function filterOptions() {
+  const result = { artist: new Set(), album: new Set(), genre: new Set(), year: new Set() };
+  for (const track of state.tracks) {
+    for (const key of Object.keys(result)) result[key].add(libraryFilterValue(track, key));
+  }
+  return Object.fromEntries(
+    Object.entries(result).map(([key, values]) => [key, [...values].sort((a, b) => a.localeCompare(b, "de"))]),
+  );
+}
+
+function isFilterSelected(key, value) {
+  return state.library.filters[key]?.includes(value) || false;
+}
+
+function activeFilterCount() {
+  return Object.values(state.library.filters).reduce((sum, values) => sum + values.length, 0);
+}
+
+function searchResults() {
+  const query = state.searchQuery.trim().toLowerCase();
+  if (!query) return [];
+  return state.tracks.filter((track) => (
+    track.title.toLowerCase().includes(query) ||
+    (track.artist || "").toLowerCase().includes(query) ||
+    (track.album || "").toLowerCase().includes(query)
+  ));
+}
+
+function searchAlbums(results) {
+  const matched = new Map();
+  for (const track of results) {
+    const name = (track.album || "").trim();
+    if (!name) continue;
+    const known = matched.get(name);
+    if (known) known.count += 1;
+    else matched.set(name, { name, artist: ui.artistOf(track), count: 1 });
+  }
+  const totals = new Map(albums().map((album) => [album.name, album.count]));
+  return [...matched.values()].map((album) => ({
+    ...album,
+    count: totals.get(album.name) || album.count,
+  }));
+}
+
+function searchArtists(results) {
+  const matched = new Map();
+  for (const track of results) {
+    const name = ui.artistOf(track);
+    const known = matched.get(name);
+    if (known) known.count += 1;
+    else matched.set(name, { name, count: 1 });
+  }
+  const totals = new Map(artists().map((artist) => [artist.name, artist.count]));
+  return [...matched.values()].map((artist) => ({
+    ...artist,
+    count: totals.get(artist.name) || artist.count,
+  }));
+}
+
+function queueSuggestions() {
+  // A playlist is the list the queue came from while it is playing; every other source
+  // (the library, a single track) is offered the library.
+  const source = state.queueOrigin?.source === "playlist" && state.originTracks.length
+    ? state.originTracks
+    : state.tracks;
+  return source.slice(0, 40);
+}
+
+function playlistTracks(playlist) {
+  if (!playlist?.songs) return [];
+  return playlist.songs.map((song) => trackById(song.track_id) || {
+    id: song.track_id,
+    title: song.title,
+    artist: "",
+    album: "",
+    duration_ms: 0,
+  });
+}
+
+function clearQueueMarks() {
+  // The queue is about to be replaced by a fill; marks and the source label from the old
+  // queue do not describe the new rows.
+  state.manualPositions.clear();
+  for (const entry of state.queue) entry.manual = false;
+  state.queueLocal = false;
+  state.queueOrigin = null;
+  state.originTracks = [];
+  queueGeneration += 1;
+}
+
+function withManual(entry) {
+  // Keyed by position: appending a song that is already in the queue marks only the new copy,
+  // not the copy the fill brought in.
+  return state.manualPositions.has(Number(entry.position))
+    ? { ...entry, manual: true }
+    : { ...entry, manual: false };
+}
+
+/* ======================================================================
+   Playback
+   ====================================================================== */
+
+async function playCurrent() {
+  const entry = currentEntry();
+  if (!entry || !state.session || !state.user) {
+    stopAudio();
+    return;
+  }
+  const track = trackForEntry(entry);
+  state.duration = (track?.duration_ms || entry.duration_ms || 0) / 1000;
+  state.position = 0;
+  if (state.audioTrackId !== entry.track_id) {
+    state.audioTrackId = entry.track_id;
+    audio.src = api.streamUrl(entry.track_id);
+    audio.load();
+  }
+  try {
+    await audio.play();
+  } catch (error) {
+    // A newer track replaced audio.src while this play() was pending; that is not a failure.
+    if (error?.name === "AbortError") return;
+    if (error?.name === "NotAllowedError") {
+      ui.toast("Der Browser blockiert die Wiedergabe. Drücke noch einmal auf Abspielen.");
+    } else {
+      ui.toast("Das Lied konnte nicht abgespielt werden.", { tone: "error" });
+    }
+  }
+  renderPlayer();
+  renderView();
+  renderQueueBody();
+  renderFullPlayerIfOpen();
+  updateMediaSession(track);
+}
+
+function stopAudio() {
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  state.audioTrackId = null;
+  state.playing = false;
+  state.position = 0;
+  state.duration = 0;
+  renderPlayer();
+  updateProgressUI();
+}
+
+function togglePlay() {
+  if (!currentEntry()) {
+    if (state.queue.length) {
+      state.queueIndex = 0;
+      playCurrent();
+    } else {
+      ui.toast("Die Warteschlange ist leer.");
+    }
+    return;
+  }
+  if (!state.audioTrackId) {
+    // The row is selected but its source was cleared (for example after removing the previous
+    // current row); starting playback means loading it first, not calling play() on nothing.
+    playCurrent();
+    return;
+  }
+  if (state.playing) {
+    audio.pause();
+    return;
+  }
+  const duration = state.duration || audio.duration || 0;
+  if (duration > 0 && (audio.ended || (audio.currentTime || 0) >= duration - 0.05)) {
+    seekTo(0);
+  }
+  audio.play().catch((error) => {
+    if (error?.name !== "AbortError") {
+      ui.toast("Das Lied konnte nicht abgespielt werden.", { tone: "error" });
+    }
+  });
+}
+
+function pauseIfPlaying() {
+  if (state.playing) audio.pause();
+}
+
+function seekTo(seconds) {
+  if (!currentEntry()) return;
+  const duration = state.duration || audio.duration || 0;
+  const target = ui.clamp(Number(seconds) || 0, 0, duration);
+  try {
+    audio.currentTime = target;
+  } catch (_) {}
+  state.position = target;
+  updateProgressUI();
+}
+
+function setVolume(value, { persist = true } = {}) {
+  const next = ui.clamp(Number(value) || 0, 0, 1);
+  state.volume = next;
+  audio.volume = next;
+  if (next > 0) state.lastVolume = next;
+  if (persist) {
+    try {
+      localStorage.setItem(VOLUME_KEY, String(next));
+    } catch (_) {}
+  }
+  updateVolumeUI();
+}
+
+function toggleMute() {
+  if (state.volume === 0) setVolume(state.lastVolume || 0.8);
+  else {
+    state.lastVolume = state.volume;
+    setVolume(0);
+  }
+  renderPlayer();
+}
+
+function remember(entry) {
+  if (!entry) return;
+  const first = state.history[0];
+  if (first && first.track_id === entry.track_id && first.position === entry.position) return;
+  state.history.unshift({ ...entry });
+  state.history = state.history.slice(0, 50);
+}
+
+async function nextTrack({ automatic = false } = {}) {
+  if (!state.queue.length) return;
+  if (automatic && state.repeat) {
+    seekTo(0);
+    audio.play().catch(() => {});
+    return;
+  }
+  remember(currentEntry());
+  let nextIndex = state.queueIndex + 1;
+  if (state.shuffle) {
+    nextIndex = randomIndex();
+  }
+  if (nextIndex < 0 || nextIndex >= state.queue.length) {
+    audio.pause();
+    state.playing = false;
+    state.position = state.duration;
+    renderPlayer();
+    updateProgressUI();
+    ui.toast("Die Warteschlange ist zu Ende.");
+    return;
+  }
+  playbackGeneration += 1;
+  state.queueIndex = nextIndex;
+  await playCurrent();
+}
+
+function previousTrack() {
+  if (!currentEntry()) return;
+  if ((audio.currentTime || 0) > 3) {
+    seekTo(0);
+    return;
+  }
+  if (state.queueIndex <= 0) {
+    seekTo(0);
+    return;
+  }
+  playbackGeneration += 1;
+  remember(currentEntry());
+  state.queueIndex -= 1;
+  playCurrent();
+}
+
+function randomIndex() {
+  if (state.queue.length <= 1) return state.queueIndex;
+  let index = state.queueIndex;
+  while (index === state.queueIndex) {
+    index = Math.floor(Math.random() * state.queue.length);
+  }
+  return index;
+}
+
+function toggleLike() {
+  const track = currentTrack();
+  if (!track) return;
+  const key = likeKey(track);
+  if (state.liked.has(key)) state.liked.delete(key);
+  else state.liked.add(key);
+  saveLikes();
+  renderPlayer();
+  renderView();
+  renderQueueBody();
+  renderFullPlayerIfOpen();
+}
+
+function updateMediaSession(track) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title || "",
+      artist: ui.artistOf(track),
+      album: track.album || "",
+    });
+    navigator.mediaSession.setActionHandler("play", () => togglePlay());
+    navigator.mediaSession.setActionHandler("pause", () => pauseIfPlaying());
+    navigator.mediaSession.setActionHandler("previoustrack", () => previousTrack());
+    navigator.mediaSession.setActionHandler("nexttrack", () => nextTrack());
+    navigator.mediaSession.setActionHandler("seekto", (details) => seekTo(details.seekTime));
+  } catch (_) {}
+}
+
+/* ---------- Queue fills ---------- */
+
+async function playTrack(trackId) {
+  const fill = ++fillGeneration;
+  const generation = ++playbackGeneration;
+  remember(currentEntry());
+  try {
+    const entries = await api.fillQueue("track", Number(trackId));
+    if (fill !== fillGeneration) return;
+    if (generation !== playbackGeneration) {
+      clearQueueMarks();
+      await refreshQueue();
+      return;
+    }
+    const track = trackById(trackId);
+    state.manualPositions.clear();
+    state.queueLocal = false;
+    state.queue = (entries || []).map(withManual);
+    state.queueOrigin = { source: "track", id: Number(trackId), label: track?.title || "ein Lied" };
+    state.originTracks = track ? [track] : (entries || []).map(trackForEntry);
+    state.queueIndex = state.queue.length ? 0 : -1;
+    queueGeneration += 1;
+    if (state.queueIndex >= 0) await playCurrent();
+    else renderPlayer();
+    renderQueue();
+    renderView();
+  } catch (error) {
+    if (generation === playbackGeneration) handleError(error);
+  }
+}
+
+async function playLibrary({ shuffle = false } = {}) {
+  if (state.tracks.length > QUEUE_LIMIT) {
+    ui.toast(`Die Warteschlange fasst höchstens ${QUEUE_LIMIT} Songs. Spiele eine Playlist oder einen einzelnen Song.`, { tone: "error" });
+    return;
+  }
+  const fill = ++fillGeneration;
+  const generation = ++playbackGeneration;
+  remember(currentEntry());
+  try {
+    const entries = await api.fillQueue("library");
+    if (fill !== fillGeneration) return;
+    if (generation !== playbackGeneration) {
+      clearQueueMarks();
+      await refreshQueue();
+      return;
+    }
+    // The library header only offers Play on an unfiltered list; the home hero always
+    // means the whole library, even after a filter was used and the page changed.
+    const order = state.route === "home" ? sortedTracks(state.tracks) : visibleTracks();
+    const byId = new Map((entries || []).map((entry) => [entry.track_id, entry]));
+    const ordered = [];
+    for (const track of order) {
+      const entry = byId.get(track.id);
+      if (entry) {
+        ordered.push(entry);
+        byId.delete(track.id);
+      }
+    }
+    ordered.push(...byId.values());
+    if (shuffle) shuffleArray(ordered);
+    state.manualPositions.clear();
+    state.queueLocal = false;
+    state.queue = ordered.map(withManual);
+    state.queueOrigin = { source: "library", id: null, label: "die ganze Bibliothek" };
+    state.originTracks = order.length ? order : state.tracks;
+    state.shuffle = shuffle;
+    state.queueIndex = state.queue.length ? 0 : -1;
+    queueGeneration += 1;
+    if (state.queueIndex >= 0) await playCurrent();
+    renderQueue();
+    renderView();
+    renderPlayer();
+  } catch (error) {
+    if (generation === playbackGeneration) handleError(error);
+  }
+}
+
+async function playPlaylist(playlistId, { shuffle = false, startPosition = 0 } = {}) {
+  const fill = ++fillGeneration;
+  const generation = ++playbackGeneration;
+  remember(currentEntry());
+  try {
+    const detail = state.playlistDetail?.id === Number(playlistId) ? state.playlistDetail : null;
+    const playlist = state.playlists.find((item) => item.id === Number(playlistId)) || detail;
+    const entries = await api.fillQueue("playlist", Number(playlistId));
+    if (fill !== fillGeneration) return;
+    if (generation !== playbackGeneration) {
+      clearQueueMarks();
+      await refreshQueue();
+      return;
+    }
+    if (shuffle) shuffleArray(entries);
+    state.manualPositions.clear();
+    state.queueLocal = false;
+    state.queue = (entries || []).map(withManual);
+    state.queueOrigin = { source: "playlist", id: Number(playlistId), label: playlist?.name || "Playlist" };
+    state.originTracks = (entries || []).map(trackForEntry);
+    state.shuffle = shuffle;
+    state.queueIndex = state.queue.length
+      ? ui.clamp(shuffle ? 0 : startPosition, 0, state.queue.length - 1)
+      : -1;
+    queueGeneration += 1;
+    if (state.queueIndex >= 0) await playCurrent();
+    renderQueue();
+    renderView();
+    renderPlayer();
+  } catch (error) {
+    if (generation === playbackGeneration) handleError(error);
+  }
+}
+
+function playQueueIndex(index) {
+  if (index < 0 || index >= state.queue.length) return;
+  playbackGeneration += 1;
+  if (state.queueIndex !== index) remember(currentEntry());
+  state.queueIndex = index;
+  playCurrent();
+}
+
+async function playHistoryEntry(entry) {
+  if (!entry) return;
+  const inQueue = state.queue.findIndex((item) => item.track_id === entry.track_id);
+  if (inQueue >= 0) {
+    playQueueIndex(inQueue);
+    return;
+  }
+  if (queueWrites > 0) {
+    ui.toast("Die Warteschlange wird gerade bearbeitet.");
+    return;
+  }
+  const generation = ++playbackGeneration;
+  const queueVersion = queueGeneration;
+  queueWrites += 1;
+  try {
+    const added = await api.appendQueue(entry.track_id);
+    if (!state.user) return;
+    if (generation !== playbackGeneration) {
+      await refreshQueue({ fromWrite: true });
+      markManualPosition(added.position, added.track_id);
+      return;
+    }
+    if (queueVersion !== queueGeneration) {
+      // The append itself may have landed; adopt the server queue instead of pushing a row
+      // whose position belongs to a queue the page no longer has.
+      await refreshQueue({ fromWrite: true });
+      markManualPosition(added.position, added.track_id);
+      const index = state.queue.findIndex((item) => item.track_id === added.track_id);
+      if (index >= 0) playQueueIndex(index);
+      return;
+    }
+    const row = { ...added, manual: true };
+    state.manualPositions.add(Number(added.position));
+    state.queue.push(row);
+    queueGeneration += 1;
+    state.queueIndex = state.queue.length - 1;
+    await playCurrent();
+    renderQueue();
+    renderQueueFoot();
+  } catch (error) {
+    if (generation === playbackGeneration && state.user) handleError(error);
+  } finally {
+    queueWrites -= 1;
+  }
+}
+
+async function appendToQueue(trackId, { play = false } = {}) {
+  if (queueWrites > 0) {
+    ui.toast("Die Warteschlange wird gerade bearbeitet.");
+    return null;
+  }
+  const generation = play ? ++playbackGeneration : playbackGeneration;
+  const queueVersion = queueGeneration;
+  queueWrites += 1;
+  try {
+    const entry = await api.appendQueue(Number(trackId));
+    if (!state.user) return null;
+    if (play && generation !== playbackGeneration) {
+      await refreshQueue({ fromWrite: true });
+      markManualPosition(entry.position, entry.track_id);
+      return entry;
+    }
+    if (queueVersion !== queueGeneration) {
+      await refreshQueue({ fromWrite: true });
+      const marked = markManualPosition(entry.position, entry.track_id);
+      if (play) {
+        const index = state.queue.findIndex((item) => item.track_id === entry.track_id);
+        if (index >= 0) {
+          playQueueIndex(index);
+          ui.toast("Wird gespielt.", { tone: "ok" });
+        }
+      } else if (marked) {
+        ui.toast("Zur Warteschlange hinzugefügt.", { tone: "ok" });
+      }
+      return entry;
+    }
+    state.manualPositions.add(Number(entry.position));
+    state.queue.push({ ...entry, manual: true });
+    queueGeneration += 1;
+    if (play) {
+      state.queueIndex = state.queue.length - 1;
+      await playCurrent();
+    }
+    renderQueueBody();
+    renderQueueFoot();
+    renderPlayer();
+    ui.toast(play ? "Wird gespielt." : "Zur Warteschlange hinzugefügt.", { tone: "ok" });
+    return entry;
+  } catch (error) {
+    if ((!play || generation === playbackGeneration) && state.user) handleError(error);
+    return null;
+  } finally {
+    queueWrites -= 1;
+  }
+}
+
+async function refreshQueue({ preserveCurrent = true, fromWrite = false } = {}) {
+  if (!fromWrite && queueWrites > 0) return;
+  const session = sessionGeneration;
+  const queueVersion = queueGeneration;
+  const writes = queueWrites;
+  try {
+    const entries = await api.queue();
+    if (!fromWrite && (queueWrites > 0 || writes !== queueWrites)) return;
+    if (session !== sessionGeneration || queueVersion !== queueGeneration || !state.user) return;
+    const previous = currentEntry();
+    const previousId = previous?.track_id;
+    const previousIndex = state.queueIndex;
+    // Keep the own-song markers attached to their rows even when another client shifted
+    // positions: prefer the old position, then the same song elsewhere in the queue.
+    const manualBefore = state.queue
+      .filter((entry) => entry.manual)
+      .map((entry) => ({ position: Number(entry.position), trackId: Number(entry.track_id) }));
+    const fetched = (entries || []).map((entry) => ({ ...entry, position: Number(entry.position) }));
+    const claimed = new Set();
+    const manual = new Set();
+    for (const old of manualBefore) {
+      let candidate = fetched.find((entry) => (
+        Number(entry.track_id) === old.trackId && Number(entry.position) === old.position && !claimed.has(Number(entry.position))
+      ));
+      if (!candidate) {
+        candidate = fetched.find((entry) => (
+          Number(entry.track_id) === old.trackId && !claimed.has(Number(entry.position))
+        ));
+      }
+      if (candidate) {
+        claimed.add(Number(candidate.position));
+        manual.add(Number(candidate.position));
+      }
+    }
+    state.manualPositions = manual;
+    state.queue = fetched.map((entry) => ({ ...entry, manual: manual.has(Number(entry.position)) }));
+    queueGeneration += 1;
+    if (preserveCurrent && previousId != null) {
+      let index = state.queue.findIndex((entry, i) => entry.track_id === previousId && i === previousIndex);
+      if (index < 0) index = state.queue.findIndex((entry) => entry.track_id === previousId);
+      state.queueIndex = index;
+      if (index < 0) stopAudio();
+    } else if (!preserveCurrent) {
+      state.queueIndex = -1;
+    }
+    state.queueLocal = false;
+    renderQueueFoot();
+    renderQueueBody();
+    renderView();
+    renderPlayer();
+  } catch (error) {
+    if (session === sessionGeneration && state.user) handleError(error);
+  }
+}
+
+async function removeQueueEntry(index) {
+  if (queueWrites > 0) {
+    ui.toast("Die Warteschlange wird gerade bearbeitet.");
+    return;
+  }
+  const entry = state.queue[index];
+  if (!entry) return;
+  const session = sessionGeneration;
+  const version = queueGeneration;
+  queueWrites += 1;
+  try {
+    const server = await api.queue();
+    if (session !== sessionGeneration || version !== queueGeneration || !state.user) return;
+    const occurrence = state.queue
+      .slice(0, index)
+      .filter((row) => row.track_id === entry.track_id)
+      .length;
+    const matches = server.filter((row) => row.track_id === entry.track_id);
+    const target = server.find((row) => (
+      Number(row.position) === Number(entry.position) && row.track_id === entry.track_id
+    )) || matches[occurrence] || matches[matches.length - 1];
+    if (!target) {
+      await refreshQueue({ fromWrite: true });
+      return;
+    }
+    await api.removeQueue(target.position);
+    if (session !== sessionGeneration || !state.user) return;
+    if (version !== queueGeneration) {
+      // A fill or another change replaced the queue while this delete was in flight; adopt
+      // the server's queue instead of mutating a list that no longer matches it.
+      await refreshQueue({ fromWrite: true });
+      return;
+    }
+    queueGeneration += 1;
+    state.manualPositions.delete(Number(target.position));
+    state.manualPositions = new Set(
+      [...state.manualPositions].map((position) => position > target.position ? position - 1 : position),
+    );
+    // Apply the removal locally before asking the server again: a failed refresh must not
+    // leave a row that the server already deleted. The index is the row the person chose,
+    // which stays correct even while the local order differs from the server order.
+    const removedPosition = Number(target.position);
+    const removingCurrent = state.queueIndex === index;
+    state.queue.splice(index, 1);
+    for (const row of state.queue) {
+      // The local order may differ, but every row still names its server position; deleting
+      // one row shifts all later positions, so the next local operation finds the right row.
+      if (Number(row.position) > removedPosition) row.position = Number(row.position) - 1;
+      row.manual = state.manualPositions.has(Number(row.position));
+    }
+    if (removingCurrent) {
+      stopAudio();
+      state.queueIndex = state.queue.length ? Math.min(index, state.queue.length - 1) : -1;
+      if (state.queueIndex >= 0) await playCurrent();
+    } else if (state.queueIndex > index) {
+      state.queueIndex -= 1;
+    }
+    renderQueueFoot();
+    renderQueueBody();
+    renderView();
+    renderPlayer();
+    if (!state.queueLocal) await refreshQueue({ fromWrite: true });
+    ui.toast("Song entfernt.", { tone: "ok" });
+  } catch (error) {
+    if (session === sessionGeneration && state.user) handleError(error);
+  } finally {
+    queueWrites -= 1;
+  }
+}
+
+async function clearOwnQueue() {
+  if (queueWrites > 0) {
+    ui.toast("Die Warteschlange wird gerade bearbeitet.");
+    return;
+  }
+  const session = sessionGeneration;
+  let version = queueGeneration;
+  queueWrites += 1;
+  try {
+    const server = await api.queue();
+    if (session !== sessionGeneration || version !== queueGeneration || !state.user) return;
+    const current = currentEntry();
+    const own = server.filter((entry) => (
+      state.manualPositions.has(Number(entry.position)) &&
+      !(current && entry.track_id === current.track_id && entry.position === current.position)
+    ));
+    if (!own.length) {
+      ui.toast(state.manualPositions.size
+        ? "Der laufende Song bleibt in der Warteschlange."
+        : "Es sind keine eigenen Songs in der Warteschlange.");
+      return;
+    }
+    for (const entry of [...own].sort((a, b) => b.position - a.position)) {
+      const nowCurrent = currentEntry();
+      if (nowCurrent
+        && Number(nowCurrent.position) === Number(entry.position)
+        && nowCurrent.track_id === entry.track_id) {
+        // The person started a row that was computed as removable before this loop began.
+        continue;
+      }
+      if (session !== sessionGeneration || version !== queueGeneration || !state.user) {
+        await refreshQueue({ fromWrite: true });
+        return;
+      }
+      await api.removeQueue(entry.position);
+      if (session !== sessionGeneration || !state.user) return;
+      if (version !== queueGeneration) {
+        await refreshQueue({ fromWrite: true });
+        return;
+      }
+      const position = Number(entry.position);
+      queueGeneration += 1;
+      version = queueGeneration;
+      // Remove each row right after its DELETE: if the next request is rate-limited, the page
+      // still matches what the server has already deleted, and the markers stay truthful.
+      state.manualPositions.delete(position);
+      state.manualPositions = new Set(
+        [...state.manualPositions].map((other) => other > position ? other - 1 : other),
+      );
+      const live = currentEntry();
+      state.queue = state.queue.filter((row) => Number(row.position) !== position);
+      for (const row of state.queue) {
+        if (Number(row.position) > position) row.position = Number(row.position) - 1;
+        row.manual = state.manualPositions.has(Number(row.position));
+      }
+      if (live && !state.queue.includes(live)) {
+        // A click landed on the row while its DELETE was in flight; it is gone now, so do not
+        // leave the player pointing at a row that is no longer in the list.
+        stopAudio();
+        state.queueIndex = state.queue.length ? 0 : -1;
+      } else {
+        state.queueIndex = live ? state.queue.indexOf(live) : -1;
+      }
+      renderQueueFoot();
+      renderQueueBody();
+      renderView();
+      renderPlayer();
+    }
+    if (!state.queueLocal) await refreshQueue({ fromWrite: true });
+    ui.toast("Eigene Songs entfernt.", { tone: "ok" });
+  } catch (error) {
+    if (session === sessionGeneration && state.user) handleError(error);
+  } finally {
+    queueWrites -= 1;
+  }
+}
+
+function moveQueueLocal(from, to) {
+  if (from === to || from < 0 || to < 0 || from >= state.queue.length || to >= state.queue.length) return;
+  const currentObject = currentEntry();
+  const row = state.queue.splice(from, 1)[0];
+  state.queue.splice(to, 0, row);
+  if (currentObject) state.queueIndex = state.queue.indexOf(currentObject);
+  state.queueLocal = true;
+  queueGeneration += 1;
+  renderQueueBody();
+  ui.toast("Reihenfolge nur auf diesem Gerät.");
+}
+
+function playNextLocal(index) {
+  const current = state.queueIndex;
+  if (index === current || current < 0 || index < 0 || index >= state.queue.length) return;
+  const currentObject = currentEntry();
+  const row = state.queue.splice(index, 1)[0];
+  const currentAfter = state.queue.indexOf(currentObject);
+  state.queue.splice(currentAfter + 1, 0, row);
+  state.queueIndex = state.queue.indexOf(currentObject);
+  state.queueLocal = true;
+  queueGeneration += 1;
+  renderQueueBody();
+  ui.toast("Wird als Nächstes gespielt – nur auf diesem Gerät.");
+}
+
+/* ---------- Audio events ---------- */
+
+audio.addEventListener("play", () => {
+  state.playing = true;
+  renderPlayer();
+  renderFullPlayerIfOpen();
+});
+audio.addEventListener("pause", () => {
+  state.playing = false;
+  renderPlayer();
+  renderFullPlayerIfOpen();
+});
+audio.addEventListener("timeupdate", () => {
+  state.position = audio.currentTime || 0;
+  if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
+  updateProgressUI();
+});
+audio.addEventListener("loadedmetadata", () => {
+  if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
+  updateProgressUI();
+});
+audio.addEventListener("ended", () => {
+  nextTrack({ automatic: true });
+});
+audio.addEventListener("error", () => {
+  if (!state.audioTrackId) return;
+  state.playing = false;
+  renderPlayer();
+  renderFullPlayerIfOpen();
+  ui.toast("Das Lied konnte nicht abgespielt werden.", { tone: "error" });
+});
+
+/* ======================================================================
+   Rendering
+   ====================================================================== */
+
+function renderAll() {
+  if (!state.user) return;
+  renderSidebar();
+  renderTopbar();
+  renderMobileNav();
+  renderView();
+  renderQueue();
+  renderPlayer();
+  updateProgressUI();
+}
+
+function renderSidebar() {
+  const target = document.getElementById("sidebar");
+  if (target) target.innerHTML = views.sidebarHTML(app);
+}
+
+function renderTopbar(force = false) {
+  const target = document.getElementById("topbar");
+  if (!target) return;
+  if (!state.topbarBuilt || force) {
+    target.innerHTML = views.topbarHTML(app);
+    state.topbarBuilt = true;
+  } else {
+    const themeButton = target.querySelector('[data-action="cycle-theme"]');
+    if (themeButton) themeButton.innerHTML = views.themeIcon(app);
+    const avatar = target.querySelector(".avatar-button");
+    if (avatar) avatar.textContent = (state.user?.username || "?").slice(0, 1).toUpperCase();
+  }
+  syncSearchField();
+}
+
+function renderMobileNav() {
+  const target = document.getElementById("mobile-nav");
+  if (target) target.innerHTML = views.mobileNavHTML(app);
+}
+
+function renderView() {
+  if (!state.user) return;
+  const target = document.getElementById("view");
+  if (!target) return;
+  if (state.route === "playlist") target.innerHTML = views.playlistHTML(app);
+  else if (state.route === "library") target.innerHTML = views.libraryHTML(app);
+  else if (state.route === "search") target.innerHTML = views.searchHTML(app);
+  else target.innerHTML = views.homeHTML(app);
+}
+
+function renderSearchOnly() {
+  if (!state.user || state.route !== "search") return;
+  const target = document.getElementById("view");
+  if (target) target.innerHTML = views.searchHTML(app);
+}
+
+function renderLibraryResultsOnly() {
+  if (!state.user || state.route !== "library") return;
+  const target = document.getElementById("library-results");
+  if (target) target.innerHTML = views.libraryResultsHTML(app);
+  const count = document.getElementById("library-count");
+  if (count) count.textContent = views.libraryCount(app);
+  updateLibrarySearchChrome();
+}
+
+function renderQueue() {
+  const panel = document.getElementById("queue-panel");
+  const scrim = document.getElementById("queue-scrim");
+  if (!panel || !scrim) return;
+  if (!state.queueOpen) {
+    panel.hidden = true;
+    scrim.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  panel.innerHTML = views.queueHTML(app);
+  scrim.hidden = window.matchMedia("(min-width: 1500px)").matches;
+}
+
+function renderQueueBody() {
+  const panel = document.getElementById("queue-panel");
+  if (!panel || panel.hidden) return;
+  const body = document.getElementById("queue-body");
+  if (body) body.innerHTML = views.queueBodyHTML(app);
+  const search = document.getElementById("queue-search");
+  if (search) search.hidden = state.queueTab === "history";
+  const input = document.getElementById("queue-search-input") || document.querySelector("#queue-search input");
+  if (input && input.value !== state.queueQuery && document.activeElement !== input) {
+    input.value = state.queueQuery;
+  }
+  const clear = document.querySelector("#queue-search [data-action='clear-queue-search']");
+  if (clear) clear.hidden = !state.queueQuery;
+  const tabs = document.querySelectorAll(".queue-tab");
+  tabs.forEach((tab) => {
+    const active = tab.dataset.tab === state.queueTab;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+}
+
+function renderQueueFoot() {
+  const foot = document.getElementById("queue-foot");
+  if (foot) foot.hidden = state.manualPositions.size === 0;
+}
+
+function markManualPosition(position, trackId) {
+  const row = state.queue.find((entry) => (
+    Number(entry.position) === Number(position) && Number(entry.track_id) === Number(trackId)
+  ));
+  if (!row) return false;
+  state.manualPositions.add(Number(row.position));
+  row.manual = true;
+  renderQueueFoot();
+  renderQueueBody();
+  return true;
+}
+
+function renderPlayer() {
+  const target = document.getElementById("player");
+  if (!target) return;
+  target.innerHTML = views.playerHTML(app);
+  updateProgressUI();
+  updateVolumeUI();
+}
+
+function renderFullPlayerIfOpen() {
+  const dialog = document.getElementById("full-player");
+  if (dialog?.open) {
+    dialog.innerHTML = views.fullPlayerHTML(app);
+    updateProgressUI();
+  }
+}
+
+function openFullPlayer() {
+  if (!currentEntry()) {
+    ui.toast("Wähle zuerst ein Lied.");
+    return;
+  }
+  const dialog = document.getElementById("full-player");
+  if (!dialog) return;
+  dialog.innerHTML = views.fullPlayerHTML(app);
+  if (!dialog.open) dialog.showModal();
+  updateProgressUI();
+}
+
+function closeFullPlayer() {
+  const dialog = document.getElementById("full-player");
+  if (dialog?.open) dialog.close();
+}
+
+function updateProgressUI() {
+  const duration = state.duration || 0;
+  if (!state.seeking) {
+    document.querySelectorAll("[data-role='seek']").forEach((input) => {
+      const max = Math.max(1, duration);
+      input.max = String(max);
+      input.value = String(Math.min(state.position, max));
+      ui.rangeFill(input);
+    });
+  }
+  document.querySelectorAll("[data-role='elapsed']").forEach((node) => {
+    node.textContent = ui.clock(state.position);
+  });
+  document.querySelectorAll("[data-role='duration']").forEach((node) => {
+    node.textContent = ui.clock(duration);
+  });
+  const progress = duration > 0 ? Math.min(100, (state.position / duration) * 100) : 0;
+  document.querySelectorAll(".player-progress i").forEach((bar) => {
+    bar.style.width = `${progress.toFixed(2)}%`;
+  });
+}
+
+function updateVolumeUI() {
+  const volume = state.volume;
+  document.querySelectorAll("[data-role='volume']").forEach((input) => {
+    input.value = String(volume);
+    ui.rangeFill(input);
+  });
+  document.querySelectorAll("[data-action='mute']").forEach((button) => {
+    button.innerHTML = icon(volume === 0 ? "volume-x" : volume < 0.5 ? "volume-1" : "volume");
+    button.title = volume === 0 ? "Ton an" : "Stumm";
+  });
+}
+
+function syncSearchField() {
+  const input = document.getElementById("global-search");
+  if (!input) return;
+  if (document.activeElement !== input && input.value !== state.searchQuery) {
+    input.value = state.searchQuery;
+  }
+  const clear = document.querySelector(".topbar [data-action='clear-search']");
+  if (clear) clear.hidden = !state.searchQuery;
+}
+
+function updateLibrarySearchChrome() {
+  const input = document.getElementById("library-search");
+  if (!input) return;
+  if (document.activeElement !== input && input.value !== state.library.query) {
+    input.value = state.library.query;
+  }
+  const clear = document.querySelector("[data-action='clear-library-search']");
+  if (clear) clear.hidden = !state.library.query;
+}
+
+/* ======================================================================
+   Views actions
+   ====================================================================== */
+
+async function handleAction(action, element, event) {
+  switch (action) {
+    case "account":
+      openAccount();
+      return;
+    case "shortcuts":
+      ui.openDialog({
+        title: "Tastenkürzel",
+        body: views.shortcutsHTML(),
+        actions: `<button class="btn" data-dialog-close>Schließen</button>`,
+      });
+      return;
+    case "theme-choice": {
+      const choice = element.dataset.theme;
+      state.themeChoice = choice;
+      ui.setThemeChoice(choice);
+      ui.closeDialog();
+      renderTopbar(true);
+      ui.toast(`Darstellung: ${choice === "system" ? "System" : choice === "light" ? "Hell" : "Dunkel"}.`);
+      return;
+    }
+    case "cycle-theme": {
+      const order = ["system", "light", "dark"];
+      const next = order[(order.indexOf(state.themeChoice) + 1) % order.length];
+      state.themeChoice = next;
+      ui.setThemeChoice(next);
+      renderTopbar(true);
+      return;
+    }
+    case "logout": {
+      const confirmed = await ui.confirmDialog({
+        title: "Abmelden?",
+        message: "Die Wiedergabe stoppt und du landest wieder auf der Anmeldung.",
+        confirmLabel: "Abmelden",
+        danger: false,
+      });
+      if (confirmed) logout("", { resetRoute: true });
+      return;
+    }
+    case "navigate":
+      navigate(element.dataset.route || "#/home");
+      return;
+    case "play-track":
+      await playTrack(element.dataset.id);
+      return;
+    case "play-library":
+      await playLibrary();
+      return;
+    case "shuffle-library":
+      await playLibrary({ shuffle: true });
+      return;
+    case "play-playlist":
+      await playPlaylist(element.dataset.id);
+      return;
+    case "shuffle-playlist":
+      await playPlaylist(element.dataset.id, { shuffle: true });
+      return;
+    case "play-playlist-song": {
+      const position = Number(element.dataset.position || 1);
+      await playPlaylist(state.playlistId || element.dataset.playlist, { startPosition: position - 1 });
+      return;
+    }
+    case "open-playlist":
+      navigate(`#/playlists/${element.dataset.id}`);
+      return;
+    case "open-album":
+      navigate(`#/library?album=${encodeURIComponent(element.dataset.name)}`);
+      return;
+    case "open-artist":
+      navigate(`#/library?artist=${encodeURIComponent(element.dataset.name)}`);
+      return;
+    case "library-view":
+      state.library.filtersOpen = false;
+      navigate(libraryHash(element.dataset.view), { replace: true });
+      return;
+    case "library-sort":
+      state.library.sort = element.dataset.sort;
+      renderAll();
+      return;
+    case "toggle-sort-direction":
+      state.library.asc = !state.library.asc;
+      renderAll();
+      return;
+    case "toggle-grid":
+      state.library.grid = !state.library.grid;
+      renderAll();
+      return;
+    case "toggle-filters":
+      state.library.filtersOpen = !state.library.filtersOpen;
+      renderAll();
+      return;
+    case "toggle-filter": {
+      const key = element.dataset.key;
+      const value = element.dataset.value;
+      const values = state.library.filters[key] || [];
+      state.library.filters[key] = values.includes(value)
+        ? values.filter((item) => item !== value)
+        : [...values, value];
+      if (key === "album" || key === "artist") clearUrlNarrowing(key);
+      renderAll();
+      return;
+    }
+    case "remove-filter": {
+      const key = element.dataset.key;
+      const value = element.dataset.value;
+      state.library.filters[key] = (state.library.filters[key] || []).filter((item) => item !== value);
+      if (key === "album" || key === "artist") clearUrlNarrowing(key);
+      renderAll();
+      return;
+    }
+    case "reset-filters":
+      state.library.filters = { artist: [], album: [], genre: [], year: [] };
+      state.library.filtersOpen = false;
+      clearUrlNarrowing();
+      renderAll();
+      return;
+    case "clear-library-search":
+      state.library.query = "";
+      renderLibraryResultsOnly();
+      document.getElementById("library-search")?.focus();
+      return;
+    case "clear-search":
+      state.searchQuery = "";
+      syncSearchField();
+      if (state.route === "search") renderSearchOnly();
+      document.getElementById("global-search")?.focus();
+      return;
+    case "show-all-songs":
+      state.searchShowAll = true;
+      renderSearchOnly();
+      return;
+    case "create-playlist":
+      closePopover();
+      await createPlaylist(element.dataset.track ? Number(element.dataset.track) : null);
+      return;
+    case "add-menu": {
+      const rect = element.getBoundingClientRect();
+      openPopover(views.addMenuHTML(), rect.left, rect.bottom + 6);
+      return;
+    }
+    case "pick-upload":
+      closePopover();
+      document.getElementById("upload-input").click();
+      return;
+    case "add-playlist-songs":
+      closePopover();
+      openPlaylistPicker(Number(element.dataset.id));
+      return;
+    case "playlist-menu": {
+      const rect = element.getBoundingClientRect();
+      openPopover(`
+        <button class="danger" data-action="delete-playlist" data-id="${element.dataset.id}">
+          ${icon("trash", "sm")} Playlist löschen
+        </button>`, rect.left, rect.bottom + 6);
+      return;
+    }
+    case "delete-playlist":
+      closePopover();
+      await deletePlaylist(Number(element.dataset.id));
+      return;
+    case "remove-playlist-song":
+      await removePlaylistSong(Number(element.dataset.position));
+      return;
+    case "playlist-add-target":
+      await addToPlaylist(Number(element.dataset.playlist), Number(element.dataset.track), { close: true });
+      return;
+    case "playlist-add-song":
+      await addToPlaylist(state.pickerPlaylistId, Number(element.dataset.track), { close: false });
+      return;
+    case "track-menu": {
+      const track = trackById(element.dataset.id);
+      if (!track) return;
+      const rect = element.getBoundingClientRect();
+      openTrackMenu(track, rect.left, rect.bottom + 6);
+      return;
+    }
+    case "menu-queue":
+      closePopover();
+      await appendToQueue(Number(element.dataset.id));
+      return;
+    case "menu-playlist": {
+      closePopover();
+      const track = trackById(element.dataset.id);
+      if (track) openAddToPlaylist(track);
+      return;
+    }
+    case "menu-album": {
+      closePopover();
+      if (element.dataset.name) {
+        navigate(`#/library?album=${encodeURIComponent(element.dataset.name)}`);
+      }
+      return;
+    }
+    case "menu-play-next":
+      closePopover();
+      playNextLocal(Number(element.dataset.index));
+      return;
+    case "menu-move-up": {
+      closePopover();
+      const index = Number(element.dataset.index);
+      moveQueueLocal(index, index - 1);
+      return;
+    }
+    case "menu-move-down": {
+      closePopover();
+      const index = Number(element.dataset.index);
+      moveQueueLocal(index, index + 1);
+      return;
+    }
+    case "menu-remove":
+      closePopover();
+      await removeQueueEntry(Number(element.dataset.index));
+      return;
+    case "open-queue":
+      openQueue();
+      return;
+    case "close-queue":
+      closeQueue();
+      return;
+    case "queue-tab":
+      setQueueTab(element.dataset.tab);
+      return;
+    case "queue-play":
+      playQueueIndex(Number(element.dataset.index));
+      return;
+    case "queue-history-play":
+      await playHistoryEntry(state.history[Number(element.dataset.index)]);
+      return;
+    case "queue-menu": {
+      const index = Number(element.dataset.index);
+      const entry = state.queue[index];
+      if (!entry) return;
+      const rect = element.getBoundingClientRect();
+      openQueueMenu(entry, index, rect.left, rect.bottom + 6);
+      return;
+    }
+    case "queue-suggest": {
+      const trackId = Number(element.dataset.id);
+      const existing = state.queue.findIndex((entry) => entry.track_id === trackId);
+      if (existing >= 0) playQueueIndex(existing);
+      else await appendToQueue(trackId, { play: true });
+      return;
+    }
+    case "clear-queue-search":
+      state.queueQuery = "";
+      const queueInput = document.querySelector("#queue-search input");
+      if (queueInput) queueInput.value = "";
+      renderQueueBody();
+      return;
+    case "clear-own-queue":
+      await clearOwnQueue();
+      return;
+    case "toggle-play":
+      togglePlay();
+      return;
+    case "next":
+      await nextTrack();
+      return;
+    case "prev":
+      previousTrack();
+      return;
+    case "shuffle":
+      state.shuffle = !state.shuffle;
+      renderPlayer();
+      renderFullPlayerIfOpen();
+      ui.toast(state.shuffle ? "Zufällige Wiedergabe an." : "Zufällige Wiedergabe aus.");
+      return;
+    case "repeat":
+      state.repeat = !state.repeat;
+      renderPlayer();
+      renderFullPlayerIfOpen();
+      ui.toast(state.repeat ? "Lied wird wiederholt." : "Wiederholen aus.");
+      return;
+    case "like":
+      toggleLike();
+      return;
+    case "mute":
+      toggleMute();
+      return;
+    case "open-full":
+      if (window.matchMedia("(max-width: 799px)").matches) openFullPlayer();
+      else openQueue();
+      return;
+    case "close-full":
+      closeFullPlayer();
+      return;
+    case "load-library":
+      await loadData();
+      return;
+    case "search":
+      state.searchQuery = "";
+      navigate("#/search");
+      document.getElementById("global-search")?.focus();
+      return;
+    case "back-playlists":
+      navigate("#/library?view=playlists", { replace: true });
+      return;
+    case "load-playlist":
+      refreshPlaylistDetail();
+      return;
+    default:
+      return;
+  }
+}
+
+function openTrackMenu(track, x, y) {
+  const album = (track.album || "").trim();
+  openPopover(`
+    <button data-action="menu-queue" data-id="${track.id}">${icon("queue", "sm")} Zur Warteschlange hinzufügen</button>
+    <button data-action="menu-playlist" data-id="${track.id}">${icon("playlist", "sm")} Zur Playlist hinzufügen</button>
+    ${album ? `<hr><button data-action="menu-album" data-name="${ui.esc(album)}">${icon("disc", "sm")} Album öffnen</button>` : ""}`,
+  x, y);
+}
+
+function openQueueMenu(entry, index, x, y) {
+  const canUp = index > 0;
+  const canDown = index < state.queue.length - 1;
+  openPopover(`
+    <button data-action="menu-play-next" data-index="${index}">${icon("playlist", "sm")} Als Nächstes abspielen</button>
+    <button data-action="menu-move-up" data-index="${index}" ${canUp ? "" : "disabled"}>${icon("arrow-up", "sm")} Nach oben</button>
+    <button data-action="menu-move-down" data-index="${index}" ${canDown ? "" : "disabled"}>${icon("arrow-down", "sm")} Nach unten</button>
+    <button data-action="menu-playlist" data-id="${entry.track_id}">${icon("plus", "sm")} Zur Playlist hinzufügen</button>
+    <hr>
+    <button class="danger" data-action="menu-remove" data-index="${index}">${icon("trash", "sm")} Aus Warteschlange entfernen</button>`,
+  x, y);
+}
+
+function openAddToPlaylist(track) {
+  if (!state.playlists.length) {
+    ui.openDialog({
+      title: "Noch keine Playlist",
+      body: `<p>Lege zuerst eine Playlist an. Der Song wird direkt hineingelegt.</p>`,
+      actions: `<button class="btn" data-dialog-close>Abbrechen</button>
+        <button class="btn btn-primary" data-action="create-playlist" data-track="${track.id}">Playlist erstellen</button>`,
     });
     return;
   }
-
-  const maxChunkLines = 20; // a 500 MiB song is about 16000 chunks; the entry must not hold them all
-  const lines = [];
-  let total = 0;
-  let chunks = 0;
-
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks += 1;
-    total += value.length;
-    if (chunks <= maxChunkLines) lines.push(`${value.length} bytes at ${Math.round(performance.now() - started)} ms`);
-  }
-
-  const declared = Number(headers.get("Content-Length") || 0);
-  const contentRange = headers.get("Content-Range");
-
-  const summary = [];
-  // What was answered for what was asked is the interesting part of a range, so it
-  // comes before the pieces.
-  if (contentRange) summary.push(`${statusLabel(response.status)} for ${contentRange}`);
-  summary.push(`${chunks} chunk(s), ${total} bytes of ${declared}`, ...lines);
-  if (chunks > maxChunkLines) summary.push(`… ${chunks - maxChunkLines} more chunks`);
-  // Only for a whole-file answer: a range smaller than one chunk is one read by design,
-  // not a server that sent everything at once.
-  if (!contentRange && chunks === 1 && total === declared) {
-    summary.push("the whole file arrived in one read, so nothing was streamed");
-  }
-
-  addEntry({
-    status: response.status,
-    method: "GET",
-    path,
-    ms: Math.round(performance.now() - started),
-    text: summary.join("\n"),
-    curl: `-X GET ${location.origin}${path}${authFlag()}${rangeFlag(range)}`,
+  const rows = state.playlists.map((playlist) => `
+    <button class="picker-row" data-action="playlist-add-target" data-playlist="${playlist.id}" data-track="${track.id}">
+      ${monogramHtml(playlist.name, 34)}
+      <span class="grow"><span class="name">${ui.esc(playlist.name)}</span><span class="meta">${playlist.song_count} Songs</span></span>
+      ${icon("plus", "sm")}
+    </button>`).join("");
+  ui.openDialog({
+    title: "Zur Playlist hinzufügen",
+    sub: track.title,
+    body: `<div class="picker-list">${rows}</div>`,
+    actions: `<button class="btn" data-dialog-close>Schließen</button>
+      <button class="btn btn-outline" data-action="create-playlist" data-track="${track.id}">Neue Playlist</button>`,
   });
 }
 
-// Only the header that was actually sent, so the printed curl is the request the page
-// made — a Range that was not sent would change the answer from 206 to 200.
-function rangeFlag(range) {
-  return range ? ` -H "Range: ${range}"` : "";
+function monogramHtml(name, size) {
+  return ui.monogram(name, "", size);
 }
 
-$("stream-song").addEventListener("click", () => {
-  const id = $("stream-id").value.trim();
-  if (!id) {
-    addEntry({ status: null, method: "GET", path: "/api/music/{id}", ms: 0, text: "no song id was typed, so nothing was sent" });
+async function createPlaylist(trackId = null) {
+  const name = await ui.promptDialog({
+    title: "Playlist erstellen",
+    label: "Titel der Playlist",
+    confirmLabel: "Anlegen",
+    placeholder: "Meine Playlist",
+    maxLength: 100,
+  });
+  if (!name) return;
+  try {
+    const playlist = await api.createPlaylist(name);
+    state.playlists.push(playlist);
+    state.playlists.sort((a, b) => a.id - b.id);
+    if (trackId) await addToPlaylist(playlist.id, trackId);
+    else ui.toast(`Playlist „${playlist.name}“ angelegt.`, { tone: "ok" });
+    renderAll();
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+async function addToPlaylist(playlistId, trackId, { close = true } = {}) {
+  try {
+    const song = await api.addSong(playlistId, trackId);
+    const playlist = state.playlists.find((item) => item.id === playlistId);
+    if (playlist) playlist.song_count = (playlist.song_count || 0) + 1;
+    if (close) ui.closeDialog();
+    ui.toast(`Song an Position ${song.position} zur Playlist hinzugefügt.`, { tone: "ok" });
+    if (state.route === "playlist" && state.playlistId === playlistId) {
+      await loadPlaylist(playlistId);
+    } else {
+      renderAll();
+    }
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+async function removePlaylistSong(position) {
+  if (!state.playlistId) return;
+  try {
+    await api.removeSong(state.playlistId, position);
+    const playlist = state.playlists.find((item) => item.id === state.playlistId);
+    if (playlist) playlist.song_count = Math.max(0, (playlist.song_count || 1) - 1);
+    await loadPlaylist(state.playlistId);
+    ui.toast("Song aus der Playlist entfernt.");
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+async function deletePlaylist(id) {
+  const playlist = state.playlists.find((item) => item.id === id);
+  const confirmed = await ui.confirmDialog({
+    title: "Playlist löschen?",
+    message: `„${playlist?.name || "Diese Playlist"}“ wird entfernt. Die Songs bleiben in der Bibliothek.`,
+    confirmLabel: "Löschen",
+  });
+  if (!confirmed) return;
+  try {
+    await api.deletePlaylist(id);
+    state.playlists = state.playlists.filter((item) => item.id !== id);
+    if (state.playlistId === id) {
+      state.playlistId = null;
+      state.playlistDetail = null;
+      navigate("#/library?view=playlists", { replace: true });
+    } else {
+      renderAll();
+    }
+    ui.toast(`Playlist „${playlist?.name || ""}“ gelöscht.`, { tone: "ok" });
+  } catch (error) {
+    handleError(error);
+  }
+}
+
+function openPlaylistPicker(playlistId) {
+  state.pickerPlaylistId = playlistId;
+  state.pickerQuery = "";
+  ui.openDialog({
+    title: "Songs hinzufügen",
+    sub: "Aus der Bibliothek",
+    body: `
+      <div class="search-field" style="margin-bottom:10px">
+        ${icon("search", "sm")}
+        <input id="picker-search" type="search" placeholder="Songs suchen" autocomplete="off">
+      </div>
+      <div class="picker-list" id="picker-list">${playlistPickerRows()}</div>`,
+    actions: `<button class="btn" data-dialog-close>Schließen</button>`,
+  });
+  setTimeout(() => document.getElementById("picker-search")?.focus(), 30);
+}
+
+function playlistPickerRows() {
+  const query = state.pickerQuery.trim().toLowerCase();
+  const rows = state.tracks.filter((track) => (
+    !query || `${track.title} ${track.artist || ""} ${track.album || ""}`.toLowerCase().includes(query)
+  ));
+  if (!rows.length) return `<div class="queue-empty">Keine Songs gefunden.</div>`;
+  return rows.map((track) => `
+    <button class="picker-row" data-action="playlist-add-song" data-track="${track.id}">
+      ${ui.monogram(track.title, "", 34)}
+      <span class="grow"><span class="name">${ui.esc(track.title)}</span><span class="meta">${ui.esc(ui.artistOf(track))}</span></span>
+      ${icon("plus", "sm")}
+    </button>`).join("");
+}
+
+function renderPlaylistPicker() {
+  const list = document.getElementById("picker-list");
+  if (list) list.innerHTML = playlistPickerRows();
+}
+
+/* ======================================================================
+   Uploads
+   ====================================================================== */
+
+function uploadRowsHTML() {
+  if (!state.uploads.length) return "";
+  return state.uploads.map((upload) => `
+    <div class="upload-item${upload.error ? " error" : ""}">
+      ${icon(upload.error ? "alert" : upload.done ? "check" : "music")}
+      <div class="grow">
+        <div class="upload-name">${ui.esc(upload.name)}</div>
+        <div class="upload-state">${ui.esc(upload.error || (upload.done ? "Fertig" : upload.progress > 0 ? `${Math.round(upload.progress * 100)} %` : "Wartet …"))}</div>
+        ${!upload.done && !upload.error ? `<div class="progress-line" style="--p:${Math.round(upload.progress * 100)}%"><i></i></div>` : ""}
+      </div>
+    </div>`).join("");
+}
+
+function renderUploads() {
+  const target = document.getElementById("upload-rows");
+  if (target) target.innerHTML = uploadRowsHTML();
+}
+
+async function handleFiles(files) {
+  const list = [...files];
+  if (!list.length) return;
+  document.getElementById("upload-input").value = "";
+  state.uploads = list.map((file) => ({ name: file.name, progress: 0, done: false, error: "" }));
+  ui.openDialog({
+    title: "Uploads",
+    sub: `${list.length} ${list.length === 1 ? "Datei" : "Dateien"}`,
+    body: `<div class="upload-list" id="upload-rows">${uploadRowsHTML()}</div>`,
+    actions: `<button class="btn" data-dialog-close>Schließen</button>`,
+  });
+
+  let uploaded = 0;
+  let stopped = false;
+  for (let index = 0; index < list.length; index += 1) {
+    if (stopped) {
+      state.uploads[index].error = "Nicht gesendet.";
+      renderUploads();
+      continue;
+    }
+    const upload = state.uploads[index];
+    try {
+      const track = await api.upload(list[index], (progress) => {
+        upload.progress = progress;
+        renderUploads();
+      });
+      upload.done = true;
+      upload.progress = 1;
+      renderUploads();
+      if (!state.tracks.some((item) => item.id === track.id)) {
+        state.tracks.push(track);
+      }
+      uploaded += 1;
+    } catch (error) {
+      upload.error = error.message;
+      renderUploads();
+      if (error.status === 401) {
+        logout("Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
+        return;
+      }
+      if (error.status === 429) {
+        stopped = true;
+        ui.toast("Das Upload-Limit ist erreicht. Warte kurz und versuche es dann erneut.", { tone: "error" });
+      }
+    }
+  }
+  state.uploads.sort((a, b) => Number(a.error) - Number(b.error));
+  renderUploads();
+  if (uploaded) {
+    ui.toast(`${uploaded} ${uploaded === 1 ? "Song" : "Songs"} hochgeladen.`, { tone: "ok" });
+    renderSidebar();
+    renderView();
+  }
+}
+
+/* ======================================================================
+   Queue panel lifecycle
+   ====================================================================== */
+
+function openQueue() {
+  closeFullPlayer();
+  state.queueOpen = true;
+  renderQueue();
+  if (!state.queueLocal) refreshQueue();
+}
+
+function closeQueue() {
+  state.queueOpen = false;
+  const panel = document.getElementById("queue-panel");
+  const scrim = document.getElementById("queue-scrim");
+  if (panel) panel.hidden = true;
+  if (scrim) scrim.hidden = true;
+}
+
+function setQueueTab(tab) {
+  state.queueTab = tab === "history" ? "history" : "queue";
+  renderQueueBody();
+}
+
+/* ======================================================================
+   Popover
+   ====================================================================== */
+
+function openPopover(html, x, y) {
+  const popover = document.getElementById("popover");
+  if (!popover) return;
+  popover.innerHTML = html;
+  popover.hidden = false;
+  const width = popover.offsetWidth;
+  const height = popover.offsetHeight;
+  const left = ui.clamp(x, 8, window.innerWidth - width - 8);
+  const top = ui.clamp(y, 8, window.innerHeight - height - 8);
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
+  popover.querySelector("button")?.focus();
+}
+
+function closePopover() {
+  const popover = document.getElementById("popover");
+  if (popover) popover.hidden = true;
+}
+
+/* ======================================================================
+   Dialogs
+   ====================================================================== */
+
+function openAccount() {
+  ui.openDialog({
+    title: "Konto",
+    body: views.accountHTML(app),
+  });
+}
+
+/* ======================================================================
+   Static event wiring
+   ====================================================================== */
+
+function bindStaticEvents() {
+  document.getElementById("auth-form")?.addEventListener("submit", authenticate);
+  document.getElementById("auth-toggle")?.addEventListener("click", () => {
+    setAuthMode(state.authMode === "login" ? "register" : "login");
+  });
+  document.getElementById("upload-input")?.addEventListener("change", (event) => {
+    handleFiles(event.target.files);
+  });
+
+  document.addEventListener("click", async (event) => {
+    const scrim = event.target.closest("#queue-scrim");
+    if (scrim) {
+      closeQueue();
+      return;
+    }
+    const route = event.target.closest("[data-route]");
+    if (route) {
+      event.preventDefault();
+      closePopover();
+      navigate(route.dataset.route);
+      return;
+    }
+    const actionElement = event.target.closest("[data-action]");
+    if (!actionElement) {
+      if (!event.target.closest("#popover")) closePopover();
+      return;
+    }
+    const insidePopover = Boolean(actionElement.closest("#popover"));
+    event.preventDefault();
+    try {
+      await handleAction(actionElement.dataset.action, actionElement, event);
+    } catch (error) {
+      handleError(error);
+    }
+    if (insidePopover) closePopover();
+  });
+
+  document.addEventListener("input", (event) => {
+    const target = event.target;
+    if (target.id === "global-search") {
+      state.searchQuery = target.value;
+      state.searchShowAll = false;
+      updateSearchClearButton();
+      if (state.route !== "search") {
+        navigate("#/search");
+      } else {
+        renderSearchOnly();
+      }
+      return;
+    }
+    if (target.id === "library-search") {
+      state.library.query = target.value;
+      renderLibraryResultsOnly();
+      return;
+    }
+    if (target.id === "queue-search-input" || target.id === "queue-search") {
+      state.queueQuery = target.value;
+      renderQueueBody();
+      return;
+    }
+    if (target.id === "picker-search") {
+      state.pickerQuery = target.value;
+      renderPlaylistPicker();
+      return;
+    }
+    if (target.dataset.role === "seek") {
+      state.seeking = true;
+      const max = Number(target.max) || state.duration || 0;
+      state.position = Math.min(Math.max(0, Number(target.value) || 0), max);
+      updateProgressUI();
+      return;
+    }
+    if (target.dataset.role === "volume") {
+      setVolume(target.value);
+      return;
+    }
+  });
+
+  document.addEventListener("change", (event) => {
+    const target = event.target;
+    if (target.dataset.role === "seek") {
+      state.seeking = false;
+      seekTo(target.value);
+    }
+    if (target.dataset.role === "volume") {
+      setVolume(target.value);
+      renderPlayer();
+    }
+  });
+
+  document.addEventListener("keydown", onKeydown);
+
+  document.addEventListener("contextmenu", (event) => {
+    const queueRow = event.target.closest(".queue-row[data-action='queue-play']");
+    if (queueRow) {
+      event.preventDefault();
+      const index = Number(queueRow.dataset.qIndex);
+      const entry = state.queue[index];
+      if (entry) openQueueMenu(entry, index, event.clientX, event.clientY);
+      return;
+    }
+    const trackButton = event.target.closest("[data-action='play-track']");
+    const tileButton = event.target.closest(".tile[data-action='play-track']");
+    const element = trackButton || tileButton;
+    if (element) {
+      const track = trackById(element.dataset.id);
+      if (track) {
+        event.preventDefault();
+        openTrackMenu(track, event.clientX, event.clientY);
+      }
+    }
+  });
+
+  document.addEventListener("scroll", () => closePopover(), true);
+  window.addEventListener("hashchange", () => {
+    closePopover();
+    applyRoute();
+  });
+  window.addEventListener("resize", () => {
+    renderQueue();
+    updateProgressUI();
+  });
+  window.matchMedia("(min-width: 1500px)").addEventListener("change", () => {
+    if (state.queueOpen) renderQueue();
+  });
+
+  const fullPlayer = document.getElementById("full-player");
+  fullPlayer?.addEventListener("click", (event) => {
+    if (event.target === fullPlayer) closeFullPlayer();
+  });
+
+  document.querySelectorAll("#queue-scrim").forEach((node) => {
+    node.addEventListener("click", closeQueue);
+  });
+
+  bindQueueDrag();
+}
+
+function updateSearchClearButton() {
+  const clear = document.querySelector(".topbar [data-action='clear-search']");
+  if (clear) clear.hidden = !state.searchQuery;
+}
+
+function onKeydown(event) {
+  if (event.defaultPrevented) return;
+  const target = event.target;
+  const typing = target instanceof HTMLElement && (
+    target.matches("input, textarea, select") ||
+    target.isContentEditable
+  );
+  if ((event.key === "Enter" || event.key === " ") && target instanceof HTMLElement && target.matches("[role='button'][data-action]")) {
+    event.preventDefault();
+    target.click();
     return;
   }
-  streamSong(id, $("stream-range").value.trim());
-});
-
-// The playlist and queue cards send what is typed. A value that is shaped like an
-// integer becomes a JSON number, because that is what the endpoints expect; anything
-// else stays a string so the page can show what the server says about it.
-function valueOrNumber(input) {
-  const text = input.value;
-  return /^-?[0-9]+$/.test(text) ? Number(text) : text;
-}
-
-// A path segment as typed, so the path in the log is the path that was sent.
-function segment(value) {
-  return encodeURIComponent(value);
-}
-
-// A request with a JSON body and the stored token, written the way api-docs.md
-// describes it.
-function authJSON(method, path, payload) {
-  const body = payload === undefined ? undefined : JSON.stringify(payload);
-  const curl = `-X ${method} ${location.origin}${path}${authFlag()}${body === undefined ? "" : ` -d ${shellQuote(body)}`}`;
-  return send(method, path, { headers: { "Content-Type": "application/json" }, body, curl });
-}
-
-// Nothing was typed, so nothing was sent. The page says which field is empty instead of
-// sending an empty path.
-function nothingTyped(field, path) {
-  addEntry({ status: null, method: "GET", path, ms: 0, text: `no ${field} was typed, so nothing was sent` });
-}
-
-const playlistPath = () => "/api/playlists/" + segment($("playlist-id").value);
-
-$("playlist-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  authJSON("POST", "/api/playlists", { name: $("playlist-name").value });
-});
-
-$("list-playlists").addEventListener("click", () => {
-  send("GET", "/api/playlists", { curl: `-X GET ${location.origin}/api/playlists${authFlag()}` });
-});
-
-$("show-playlist").addEventListener("click", () => {
-  if (!$("playlist-id").value) return nothingTyped("playlist id", "/api/playlists/{id}");
-  const path = playlistPath();
-  send("GET", path, { curl: `-X GET ${location.origin}${path}${authFlag()}` });
-});
-
-$("add-to-playlist").addEventListener("click", () => {
-  if (!$("playlist-id").value) return nothingTyped("playlist id", "/api/playlists/{id}/songs");
-  const path = playlistPath() + "/songs";
-  authJSON("POST", path, { track_id: valueOrNumber($("add-track-id")) });
-});
-
-$("remove-from-playlist").addEventListener("click", () => {
-  if (!$("playlist-id").value) return nothingTyped("playlist id", "/api/playlists/{id}/songs/{position}");
-  if (!$("remove-position").value) return nothingTyped("position", "/api/playlists/" + segment($("playlist-id").value) + "/songs/{position}");
-
-  const path = playlistPath() + "/songs/" + segment($("remove-position").value);
-  send("DELETE", path, { curl: `-X DELETE ${location.origin}${path}${authFlag()}` });
-});
-
-$("delete-playlist").addEventListener("click", () => {
-  if (!$("playlist-id").value) return nothingTyped("playlist id", "/api/playlists/{id}");
-  const path = playlistPath();
-  send("DELETE", path, { curl: `-X DELETE ${location.origin}${path}${authFlag()}` });
-});
-
-// The queue is what a player reads, so this card shows it as the server keeps it: fill
-// from a source, read it, add one song, remove one, clear it.
-$("fill-queue").addEventListener("click", () => {
-  const source = $("queue-source").value;
-  if (!source) return nothingTyped("source", "/api/queue");
-
-  const payload = { source };
-  // source_id is only part of the body for a source that names something; sending it
-  // for the whole library is refused by the server, so the page does not send it there.
-  if (source !== "library" && $("queue-source-id").value) {
-    payload.source_id = valueOrNumber($("queue-source-id"));
+  if (event.key === "Enter" && target instanceof HTMLElement && target.id === "global-search") {
+    event.preventDefault();
+    const results = searchResults();
+    if (results.length) playTrack(results[0].id);
+    else if (state.route !== "search") navigate("#/search");
+    return;
+  }
+  if (event.key === "Enter" && target instanceof HTMLElement && target.id === "library-search") {
+    event.preventDefault();
+    const rows = state.library.view === "songs" ? visibleTracks() : [];
+    if (rows.length) playTrack(rows[0].id);
+    return;
   }
 
-  authJSON("POST", "/api/queue", payload);
-});
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    navigate("#/search");
+    document.getElementById("global-search")?.focus();
+    return;
+  }
 
-$("read-queue").addEventListener("click", () => {
-  send("GET", "/api/queue", { curl: `-X GET ${location.origin}/api/queue${authFlag()}` });
-});
+  if (event.key === "F1") {
+    event.preventDefault();
+    handleAction("shortcuts", document.body, event);
+    return;
+  }
 
-$("append-queue").addEventListener("click", () => {
-  authJSON("POST", "/api/queue/songs", { track_id: valueOrNumber($("queue-append-id")) });
-});
+  if (document.querySelector("dialog[open]")) {
+    return;
+  }
 
-$("remove-queue").addEventListener("click", () => {
-  if (!$("queue-position").value) return nothingTyped("position", "/api/queue/{position}");
-  const path = "/api/queue/" + segment($("queue-position").value);
-  send("DELETE", path, { curl: `-X DELETE ${location.origin}${path}${authFlag()}` });
-});
+  if (event.key === "Escape") {
+    if (!document.getElementById("popover").hidden) {
+      closePopover();
+      return;
+    }
+    if (state.queueOpen) {
+      closeQueue();
+      return;
+    }
+    return;
+  }
 
-$("clear-queue").addEventListener("click", () => {
-  send("DELETE", "/api/queue", { curl: `-X DELETE ${location.origin}/api/queue${authFlag()}` });
-});
+  if (typing) return;
+  if (!state.user) return;
+  if (event.key === " " && target instanceof HTMLElement && target.closest("button")) {
+    // A focused native button handles Space itself; the global shortcut must not steal it.
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
 
-$("clear-log").addEventListener("click", () => {
-  $("log").textContent = "";
-});
-
-// A stored token is checked on load, so the page starts by showing whether it is
-// still valid — that is the 401 path from api-docs.md, and one request in the log.
-if (state.token) {
-  renderTokenLine();
-  showSession("pending", "token stored · checking");
-  checkSession();
-} else {
-  renderTokenLine();
-  showSession("none", "no session");
+  switch (event.key) {
+    case " ":
+      event.preventDefault();
+      togglePlay();
+      break;
+    case "ArrowLeft":
+      event.preventDefault();
+      if (event.shiftKey) previousTrack();
+      else seekTo((audio.currentTime || 0) - 5);
+      break;
+    case "ArrowRight":
+      event.preventDefault();
+      if (event.shiftKey) nextTrack();
+      else seekTo((audio.currentTime || 0) + 5);
+      break;
+    case "ArrowUp":
+      event.preventDefault();
+      setVolume(state.volume + 0.05);
+      break;
+    case "ArrowDown":
+      event.preventDefault();
+      setVolume(state.volume - 0.05);
+      break;
+    case "m":
+    case "M":
+      toggleMute();
+      break;
+    case "l":
+    case "L":
+      toggleLike();
+      break;
+    case "q":
+    case "Q":
+      if (state.queueOpen) closeQueue();
+      else openQueue();
+      break;
+    case "p":
+    case "P":
+      if (window.matchMedia("(max-width: 799px)").matches) openFullPlayer();
+      else if (state.queueOpen) closeQueue();
+      else openQueue();
+      break;
+    case "f":
+    case "F":
+      if (window.matchMedia("(max-width: 799px)").matches) openFullPlayer();
+      break;
+    default:
+      break;
+  }
 }
+
+function bindQueueDrag() {
+  document.addEventListener("dragstart", (event) => {
+    const row = event.target.closest(".queue-row[draggable='true']");
+    if (!row) return;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", row.dataset.qIndex);
+  });
+  document.addEventListener("dragover", (event) => {
+    const row = event.target.closest(".queue-row[draggable='true']");
+    if (!row) return;
+    event.preventDefault();
+    row.classList.add("dragover");
+  });
+  document.addEventListener("dragleave", (event) => {
+    const row = event.target.closest(".queue-row");
+    if (row) row.classList.remove("dragover");
+  });
+  document.addEventListener("drop", (event) => {
+    const row = event.target.closest(".queue-row[draggable='true']");
+    if (!row) return;
+    event.preventDefault();
+    document.querySelectorAll(".queue-row.dragover").forEach((node) => node.classList.remove("dragover"));
+    const from = Number(event.dataTransfer.getData("text/plain"));
+    const to = Number(row.dataset.qIndex);
+    if (Number.isFinite(from) && Number.isFinite(to)) moveQueueLocal(from, to);
+  });
+}
+
+/* ======================================================================
+   Errors and helpers
+   ====================================================================== */
+
+function handleError(error) {
+  if (error instanceof ApiError && error.status === 401) {
+    logout("Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
+    return;
+  }
+  const suffix = error?.retryAfter ? ` Versuche es in ${error.retryAfter} s.` : "";
+  ui.toast(`${error?.message || "Das hat nicht geklappt."}${suffix}`, { tone: "error" });
+}
+
+function shuffleArray(list) {
+  for (let index = list.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [list[index], list[other]] = [list[other], list[index]];
+  }
+  return list;
+}
+
+function saveSession(session) {
+  try {
+    if (!session) localStorage.removeItem(SESSION_KEY);
+    else localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  } catch (_) {}
+}
+
+function loadSession() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    if (!parsed || !parsed.token || !parsed.streamToken) return null;
+    if (parsed.expiresAt && parsed.expiresAt * 1000 <= Date.now()) {
+      localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function loadLikes() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LIKES_KEY) || "[]");
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function saveLikes() {
+  try {
+    localStorage.setItem(LIKES_KEY, JSON.stringify([...state.liked]));
+  } catch (_) {}
+}
+
+function loadVolume() {
+  try {
+    const raw = localStorage.getItem(VOLUME_KEY);
+    if (raw === null) return 0.8;
+    const saved = Number(raw);
+    return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.8;
+  } catch (_) {
+    return 0.8;
+  }
+}
+
+function watchSystemTheme() {
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (state.themeChoice === "system") {
+      ui.applyTheme("system");
+      renderTopbar(true);
+    }
+  });
+}
+
+/* Start. */
+boot();

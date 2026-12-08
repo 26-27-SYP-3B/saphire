@@ -2,21 +2,21 @@ mod common;
 
 use axum::http::StatusCode;
 
-// The root is the exact root, so a browser tab opened at "/" reaches the page without the page
-// taking over an API path. An API path answered with a method no endpoint serves keeps the
-// method answer the API documents.
+// The root is the app itself, so a browser tab opened at "/" reaches the frontend without a
+// redirect. An API path answered with a method no endpoint serves keeps the method answer the
+// API documents.
 #[tokio::test]
-async fn the_root_forwards_a_browser_to_the_page_without_taking_over_an_api_path() {
+async fn the_root_serves_the_app_without_taking_over_an_api_path() {
     let test = common::setup().await;
 
     let reply = common::get(&test, "/", "").await;
-    assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY, "GET / -> {} ({})", reply.status, reply.body);
-    assert_eq!(
-        common::header(&reply, "location"),
-        "/static/",
-        "GET / answered Location {:?}",
-        common::header(&reply, "location")
+    assert_eq!(reply.status, StatusCode::OK, "GET / -> {} ({})", reply.status, reply.body);
+    assert!(
+        common::header(&reply, "content-type").contains("text/html"),
+        "GET / served as {:?}, wanted text/html",
+        common::header(&reply, "content-type")
     );
+    assert!(reply.body.contains("<title>"), "GET / did not serve the page: {}", reply.body);
 
     let reply = common::get(&test, "/api/register", "").await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "GET /api/register -> {} ({})", reply.status, reply.body);

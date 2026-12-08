@@ -8,7 +8,7 @@ song (there the JSON error shape applies only to the answers sent before the fir
 and the plain text `404` for a path no endpoint defines — that path is not an endpoint, so
 it has no error shape to answer with. `X-Content-Type-Options: nosniff` is on every answer
 from this server, including the `OPTIONS` preflight and those plain text answers (see the
-development frontend section). Errors use a single
+frontend section). Errors use a single
 shape:
 
 ```json
@@ -669,45 +669,56 @@ Planned, in rough order:
 
 ---
 
-## Development frontend
+## Frontend
 
-`server/static/` holds a plain HTML page for calling these endpoints from a browser
-while they are being built. `src/main.rs` serves it for `GET /static/` through
-`src/staticfiles.rs`, from the folder relative to the directory the server is started from
-(`just run` inside `server/`); nothing is compiled into the binary, so editing a
-file and reloading the page is enough.
+`server/static/` is a complete web client, not only a page for trying calls. It is plain
+HTML, CSS and JavaScript with no build step; `src/main.rs` serves it through
+`src/staticfiles.rs` from the folder relative to the directory the server is started from
+(`just run` inside `server/`). Editing a file and reloading the page is enough.
 
-It is mounted under its own prefix on purpose. A pattern for `/` is a wildcard, so it
-would also answer `/api/*` for a method no endpoint serves, and a wrong-method request
-would get the page's plain text 404 instead of the `405` the endpoints above document.
-The root itself is the exact root pattern (`GET /{$}`), so it cannot take an API path
-over; it only forwards a browser to the page.
+The app is available at `/` and at `/static/`; the HTML has one `<base>` pointing at
+`/static/`, so its assets resolve from either address. `GET /` is the app itself rather than a
+redirect, so one running server is all a browser needs. The Flutter client in `client/` is a
+second, optional frontend for phones; its local-file mode is the one thing the server-hosted
+app cannot offer, because a local file never reaches a server.
 
-These answers are not part of the API: they are `text/html`, `text/css` and
-`text/javascript` (with `X-Content-Type-Options: nosniff`, like every other answer
-from this server), and a missing file is the plain text `404 page not found` rather
-than the JSON error shape:
+The web app uses the endpoints above from the same origin and keeps the login token in
+`localStorage` (the phone client keeps it in the platform keychain). It signs in and registers,
+lists and uploads songs, searches and filters the library, plays audio with the stream token,
+builds playlists, fills and edits the queue, and keeps playback history for the tab. It follows
+the same warm surface, serif titles and terracotta accent as the Flutter client, and the same
+keyboard shortcuts: Space, arrows, Shift+arrows, M, L, Q, P, Ctrl/Cmd+K, F1 and Esc. A
+whole-library Play is offered only while the library fits the 200-song queue limit; playlists
+up to that limit play in full, albums are browsed, and single songs always play.
+
+The page's static answers are not API answers: they are `text/html`, `text/css`,
+`text/javascript`, `image/svg+xml`, `font/ttf` (and the rest of the table). Every answer from
+this server carries `X-Content-Type-Options: nosniff`; the successful static file answers also
+carry `Cache-Control: no-cache`, so an edited page is visible on the next reload. A missing
+file is the plain text `404 page not found` rather than the JSON error shape. The app itself
+never needs a server-side path fallback: routes live after `#`, so a reload always asks the
+server for the same entry addresses.
 
 | Route | Status | What it answers |
 |---|---|---|
-| `GET /` | `301 Moved Permanently` | `Location: /static/`, so a tab opened at the root reaches the page |
-| `GET /static/` | `200 OK` | `static/index.html` |
-| `GET /static/index.html` | `301 Moved Permanently` | `Location: ./`, because the page folder treats its index file as the folder itself — the page has one address |
-| `GET /static/style.css`, `GET /static/app.js` | `200 OK` | the files the page links |
-| `GET /static/<anything else>` | `404 Not Found` | plain text `404 page not found` |
-| `GET /<a path no endpoint defines>` | `404 Not Found` | the same plain text `404 page not found` — a path that is not an endpoint cannot fail an endpoint, so the JSON error shape does not apply here |
-| `GET /static/../<name>` | `307 Temporary Redirect` | the path is cleaned before a handler is chosen, so a `..` element is resolved as part of the path; following the `Location` still answers the plain text `404` above, because nothing above the page folder can be served |
-| `POST /static/` | `405 Method Not Allowed` | only GET serves the page |
+| `GET /` | `200 OK` | the app (`static/index.html`) |
+| `GET /index.html` | `301 Moved Permanently` | `Location: ./`, which resolves to `/` |
+| `GET /static/` | `200 OK` | the same app; the address assets are based on |
+| `GET /static` | `200 OK` | the same app without the trailing slash; the `<base>` still points at `/static/` |
+| `GET /static/index.html` | `301 Moved Permanently` | `Location: ./`, because the page folder treats its index file as the folder itself |
+| `GET /static/app.js`, `GET /static/style.css` | `200 OK` | the app's entry script and stylesheet |
+| `GET /static/<app module>` | `200 OK` | `api.js`, `ui.js`, `views.js` and `icons.js`, the modules the entry script imports |
+| `GET /static/assets/<name>` | `200 OK` | the logo, the bundled Source Serif 4 font and its licence |
+| `GET /static/<missing>` | `404 Not Found` | plain text `404 page not found` |
+| `GET /<a path no endpoint defines>` | `404 Not Found` | the same plain text 404 — a path that is not an endpoint cannot fail an endpoint, so the JSON error shape does not apply here |
+| `GET /static/../<name>` | `307 Temporary Redirect` | the path is cleaned before a handler is chosen; following the redirect still cannot serve a file above `static/` |
+| `POST /` or `POST /static/` | `405 Method Not Allowed` | only GET serves the app |
 
-The page sends exactly what is typed and shows what the server answered: the status
-code, the elapsed time, `Retry-After` when a rate limit answers 429, and the same
-request written as `curl`. It keeps the session token in `sessionStorage` for the
-current tab and shows it from there — the raw token is still only ever returned by
-`POST /api/login`, and the database still stores only its hash. On load the page calls
-`GET /api/session` with the stored token, so the 401 path is visible
-without logging in again.
+The app's JavaScript and CSS are plain files with no generated bundle. Icons are inline SVG
+paths and the only font request is the local Source Serif 4 file, so a running frontend needs
+no CDN and no second process.
 
-There is one card per implemented endpoint group: register, login, session check,
-upload, list, stream, playlists, queue. For the stream the log shows which chunks
-arrived and when, because that is the point of that endpoint; for the playlist and queue
-cards the responses are JSON, so they are shown as they come.
+For the Flutter client, see `client/README.md` and the platform build files; its API contract
+is exactly the one above. The app served from `/` is the frontend for a computer and does not
+pretend to be a serverless client: without a server there is no library, queue or playlist to
+load, which is why local mode remains the phone app's feature.
