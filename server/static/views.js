@@ -239,7 +239,9 @@ export function homeHTML(app) {
   const history = state.history.slice(0, 4);
   return `
     <div class="view-inner">
-      <h1 class="greeting">${greeting()}, <span class="name">${esc(state.user?.username || "du")}</span></h1>
+      <h1 class="greeting">${greeting()}${
+        state.user ? `, <span class="name">${esc(state.user.username)}</span>` : ""
+      }</h1>
       ${libraryHero(app)}
       ${
         albums.length
@@ -259,18 +261,6 @@ export function homeHTML(app) {
              <div class="tile-grid">${history.map((entry) => trackTile(app, app.trackForEntry(entry), entry)).join("")}</div>`
           : ""
       }
-      <div class="section-title"><h2>Uploads</h2></div>
-      <div class="upload-drop">
-        ${icon("upload")}
-        <div class="grow" style="flex:1">
-          <strong>Songs auf diesen Server laden</strong>
-          <div>MP3, WAV, M4A, OGG, OPUS, FLAC oder AAC.</div>
-        </div>
-        <button class="btn btn-outline" data-action="pick-upload">${icon("upload")} <span class="label">Dateien wählen</span></button>
-      </div>
-      <p class="muted" style="font-size:12.5px; margin-top:10px">
-        Dateien direkt vom Telefon spielst du mit der Saphire-App ab; diese Web-App nutzt die Bibliothek des Servers.
-      </p>
     </div>`;
 }
 
@@ -762,7 +752,7 @@ export function errorHTML(message, action = "", label = "Erneut versuchen") {
 function greeting() {
   const hour = new Date().getHours();
   if (hour < 11) return "Guten Morgen";
-  if (hour < 18) return "Guten Tag";
+  if (hour < 18) return "Guten Nachmittag";
   return "Guten Abend";
 }
 
