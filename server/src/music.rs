@@ -438,12 +438,14 @@ fn sniff(data: &[u8]) -> String {
 struct ReceivedUpload {
     file_name: String,
     stored_name: String,
-    path: std::path::PathBuf,
     size: usize,
     media_type: String,
     /// The bytes, read back once for the tags and the waveform. A song is at most
     /// `MAX_UPLOAD_BYTES` and one upload runs at a time, so this is the one copy that remains.
     data: Bytes,
+    /// Removes the file if the request ends without storing a row for it — including a timeout
+    /// that drops this value before the handler ever sees it.
+    file: PendingFile,
 }
 
 /// A file that is only worth keeping once its row is stored. Every refusal after the bytes
@@ -460,7 +462,7 @@ impl PendingFile {
     }
 
     /// The row was stored, so the file belongs to the library now.
-    fn keep(mut self) {
+    fn keep(&mut self) {
         self.keep = true;
     }
 }
@@ -523,6 +525,9 @@ async fn receive_upload(
         Ok(file) => file,
         Err(_) => return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "could not save the file")),
     };
+    // From here on the file exists. The guard removes it when this function or the handler ends
+    // without keeping it, and the explicit removals below only make the reason visible.
+    let guard = PendingFile::new(path.clone());
 
     // The first bytes are what the sniffer reads; everything after them goes to disk only.
     let mut prefix = Vec::with_capacity(MAX_SNIFF_PREFIX);
@@ -561,7 +566,8 @@ async fn receive_upload(
         }
     };
 
-    Ok(ReceivedUpload { file_name, stored_name, path, size, media_type, data })
+    // Armed: the handler keeps it only after the row is stored.
+    Ok(ReceivedUpload { file_name, stored_name, size, media_type, data, file: guard })
 }
 
 /// Copies the field into the file, keeping only the prefix the sniffer needs. The size limit is
@@ -660,13 +666,11 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
 
     // A file that was being written when the deadline passed is not a song; `receive_upload`
     // cleans up after itself, and the timeout only has to name the reason.
-    let upload = match outcome {
+    let mut upload = match outcome {
         Ok(Ok(upload)) => upload,
         Ok(Err(refusal)) => return refusal.answer(),
         Err(_) => return respond::error(StatusCode::REQUEST_TIMEOUT, "the upload took too long"),
     };
-    // From here on the file exists: a refusal removes it again, unless a row is stored for it.
-    let file = PendingFile::new(upload.path.clone());
 
     // What this account and the whole library already store, in one read and before anything is
     // written, so a full account or a full disk is refused without leaving a file behind.
@@ -770,7 +774,7 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
     match saved {
         Ok(saved) => {
             // The row is stored, so the file is the library's; the guard must not remove it.
-            file.keep();
+            upload.file.keep();
             respond::json(StatusCode::CREATED, &saved)
         }
         // A failed insert leaves a file nothing points at; the guard removes it.
