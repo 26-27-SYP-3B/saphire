@@ -359,7 +359,7 @@ async fn handle_list(State(state): State<AppState>, req: Request) -> Response {
     }
 }
 
-async fn handle_get(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+async fn handle_get(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
@@ -382,7 +382,7 @@ async fn handle_get(State(state): State<AppState>, id: Path<String>, req: Reques
 }
 
 /// The song is added at the end, and the answer says which position it got.
-async fn handle_add_song(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+async fn handle_add_song(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
@@ -455,7 +455,7 @@ async fn handle_remove_song(State(state): State<AppState>, ids: Path<(String, St
     }
 }
 
-async fn handle_delete(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+async fn handle_delete(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);

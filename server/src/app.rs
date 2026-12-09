@@ -93,6 +93,14 @@ async fn unknown_path() -> Response {
 
 async fn clean_path(req: Request, next: Next) -> Response {
     let path = req.uri().path();
+
+    // A backslash is a separator on Windows, and the redirect below copies the cleaned path into
+    // `Location`: `/.\evil.example` would become a URL a client can read as another host. No
+    // path this server owns contains one, so it is answered instead of cleaned.
+    if path.contains('\\') || path.contains(':') {
+        return respond::plain_text(StatusCode::NOT_FOUND, &[], "404 page not found");
+    }
+
     let cleaned = staticfiles::clean(path);
     if cleaned != path {
         let target = match req.uri().query() {

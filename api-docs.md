@@ -19,9 +19,11 @@ Authenticated requests carry the session token in
 `Authorization: Bearer <token>`.
 
 Browser clients work because of a CORS middleware (`server/src/cors.rs`): the
-`Origin` is reflected on every answer, `OPTIONS` preflights get `204 No Content`
-with the allowed methods and headers, and a request without an `Origin` (a plain
-HTTP client) gets no CORS headers. On a phone or an Android emulator the default
+`Origin` is reflected when it is this server's own (the page it serves) or a
+development client on `localhost`, `OPTIONS` preflights get `204 No Content` with
+the allowed methods and headers, and a request without an `Origin` (a plain HTTP
+client) gets no CORS headers. Any other origin is answered without the grant, so a
+foreign site cannot read what it asks for. On a phone or an Android emulator the default
 `http://127.0.0.1:8080` does not reach the development machine — override
 `API_BASE_URL` with `--dart-define`.
 
@@ -81,11 +83,13 @@ curl -X POST localhost:8080/api/register \
 
 **Notes**
 
-- The password hash is never serialized to JSON (`json:"-"` on the model).
+- The password hash is never serialized to JSON (`#[serde(skip)]` on the model).
 - Username existence checks are deliberately timed to not leak whether a
   username exists: the hash is computed before the insert is attempted.
 - The rate limiter reads `X-Forwarded-For` only when the direct peer is this
-  machine or a proxy named in `SAPHIRE_TRUSTED_PROXY` (comma-separated addresses).
+  machine or a proxy named in `SAPHIRE_TRUSTED_PROXY` (comma-separated addresses),
+  and then the **last** entry: that is the one a proxy appends, while everything
+  before it is what the client sent. The zone of a link-local address is dropped.
   A private peer is not enough: a client on the LAN — and, in Docker, every client
   behind the published port — arrives with a private address too, so trusting it
   would let one client send a fresh `X-Forwarded-For` per request and never meet a
@@ -136,14 +140,15 @@ Content-Type: application/json
 
 **Notes**
 
-- The token is 32 random bytes from `crypto/rand` as 64 hex characters. It is
-  only shown once, in this response; the database stores just its SHA-256 hash,
-  so a leaked database does not hand out usable sessions.
+- The token is 32 random bytes from the operating system's random source
+  (`getrandom`) as 64 hex characters. It is only shown once, in this response;
+  the database stores just its SHA-256 hash, so a leaked database does not hand
+  out usable sessions.
 - `stream_token` is a second, separate 32-byte secret for the browser player. An
   HTML5 audio element cannot send an `Authorization` header, so `GET /api/music/{id}`
   also accepts this token as `?token=…`. It is stored only as its hash, has the same
   24 h TTL, and no other endpoint accepts it.
-- Sessions expire 24 hours after login (`sessionTTL`). Expired rows are dropped
+- Sessions expire 24 hours after login (`SESSION_TTL_SECONDS`). Expired rows are dropped
   on the next lookup.
 - Unknown users are answered with the same 401 after a comparison against a
   dummy hash, so the response time does not reveal whether a username exists.
@@ -246,7 +251,7 @@ curl -X POST localhost:8080/api/music/upload \
 
 | Part | Rules |
 |---|---|
-| `file` | Not empty, at most 500 MiB. **Every audio file is accepted** — the extension does not have to be one the server knows. The bytes decide what they can: content the server recognizes as not audio (text, PNG/JPEG/GIF/BMP/TIFF/ICO/HEIC, a PDF, a ZIP/gzip/bzip2/xz/zstd/RAR/7z/tar archive, an ELF or Windows executable) is refused under any name, and a content type the server can read wins over the extension. Otherwise the extension names the type: `mp3`, `m4a`, `ogg`/`opus`, `wav`, `flac`, `aac` map to the documented types, any other extension is served as `audio/<extension>` (e.g. `song.aiff` → `audio/aiff`). That extension must be letters and digits, at most ten, because it becomes the content type; when the bytes name the format, a name with an invalid suffix is accepted and stored without a suffix. A name without one (or ending in a dot) is refused when its bytes say nothing. |
+| `file` | Not empty, at most 100 MiB. **Every audio file is accepted** — the extension does not have to be one the server knows. The bytes decide what they can: content the server recognizes as not audio (text, PNG/JPEG/GIF/BMP/TIFF/ICO/HEIC, a PDF, a ZIP/gzip/bzip2/xz/zstd/RAR/7z/tar archive, an ELF or Windows executable) is refused under any name, and a content type the server can read wins over the extension. Otherwise the extension names the type: `mp3`, `m4a`, `ogg`/`opus`, `wav`, `flac`, `aac` map to the documented types, and the other audio names the server knows (`aiff`, `wma`, `amr`, `mid`, `mka`, `ape`, `wv` and the like) are served as `audio/<extension>` (e.g. `song.aiff` → `audio/aiff`). Every other suffix is kept as `application/octet-stream` and served as a download: a name like `song.html` must never become a content type a browser could act on, so it is not one. An extension that becomes a type must be letters and digits, at most ten; when the bytes name the format, a name with an invalid suffix is accepted and stored without a suffix. A name without one (or ending in a dot) is refused when its bytes say nothing. |
 | name | Base name only, no control characters, at most 200 characters. An MP3 whose tags name a title (`TIT2`) uses that instead, so a file is titled by what it says about itself; the name is the fallback. The file itself is stored under a generated name (16 random bytes as hex + the extension), so no client name can escape the library folder and no upload overwrites another song. |
 
 **Responses**
@@ -257,14 +262,22 @@ curl -X POST localhost:8080/api/music/upload \
 | `401 Unauthorized` | Missing `Authorization: Bearer` header | `{"error": "authorization header with a Bearer token is missing"}` |
 | `401 Unauthorized` | Unknown or expired token | `{"error": "session is not valid or expired"}` |
 | `400 Bad Request` | Not `multipart/form-data`, no file, the field is not named `file`, an empty file, a name with no usable characters, a file without an extension whose bytes say nothing (`{"error": "the uploaded file has no extension that says what it is"}`), or content that is not audio | `{"error": "the uploaded file is not audio, its content reads as application/zip"}` |
-| `413 Request Entity Too Large` | Upload larger than 500 MiB | `{"error": "upload is larger than 500 MiB"}` |
+| `413 Payload Too Large` | Upload larger than 100 MiB | `{"error": "upload is larger than 100 MiB"}` |
+| `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). Nothing was written. | `{"error": "this account's library is full: deleting a song is not possible yet, so an admin has to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
+| `408 Request Timeout` | The body did not arrive within 5 minutes | `{"error": "the upload took too long"}` |
 | `429 Too Many Requests` | Upload rate limit reached (3 requests per IP, refilling 1 token every 30 s — its own bucket). Includes a `Retry-After` header (seconds until the next token, at most the 30 s refill window). | `{"error": "too many uploads from this address, try again later"}` |
 | `500 Internal Server Error` | Writing the file or inserting the row failed | `{"error": "could not save the file"}` |
 
 **Notes**
 
 - Authentication is checked before the body is read, so an anonymous caller
-  cannot make the server read 500 MiB it would throw away.
+  cannot make the server read 100 MiB it would throw away. One upload is handled at
+  a time: the body is held in memory, so parallel uploads would add up to more
+  memory than one file.
+- A body that ends early (the client went away) answers `400`, not `413`: only a
+  body that really passed the limit is too large.
+- The other endpoints read at most 4 KiB and give a client 10 seconds to send it;
+  a body that is only being kept open is refused instead of holding a task.
 - The file is written before the row is inserted; if the insert fails, the file
   is removed again, so a library entry never points at a missing file.
 - `stored_name` is what the file is called inside the library folder; `GET /api/music`
@@ -272,8 +285,9 @@ curl -X POST localhost:8080/api/music/upload \
 - `artist`, `album`, `genre`, `year` and `duration_ms` are what the file says about itself
   (`server/src/metadata.rs`): the `TPE1`, `TALB`, `TCON` and `TDRC`/`TYER` tags and the length
   from the frame headers. Only MP3 is read, so the other accepted containers keep `""` and
-  `0`; a file with no tags keeps the same defaults. The client draws a dash for a missing
-  artist or length and offers a missing artist, album, genre or year under the filter value
+  `0`; a file with no tags keeps the same defaults. The client shows `Unbekannter Künstler`
+  for a missing artist and a dash for a missing length, and offers a missing artist, album,
+  genre or year under the filter value
   "Unbekannt" (for an untagged file name it may show the `interpret - titel` fallback the
   library already had).
 - `waveform` is the decoded song's shape, not a pattern: 64 peaks from 0 (quiet) to 255
@@ -333,8 +347,8 @@ Authorization: Bearer <token>
 
 Every field `POST /api/music/upload` reported is in the answer, including `uploaded_by`
 and `stored_name`. A row without tags reads as an empty artist, album and genre, a year
-of `0` and a length of `0`; the client draws a dash for the missing artist and length and
-filters the four metadata fields as "Unbekannt".
+of `0` and a length of `0`; the client shows `Unbekannter Künstler` for the missing artist
+and a dash for the missing length, and filters the four metadata fields as "Unbekannt".
 
 **Responses**
 
@@ -420,8 +434,8 @@ text, because that answer is about the transport rather than the API.
   content type are sent, the status is fixed: a read failure that happens mid-stream
   cannot become a JSON error, it only ends the body. A client must treat a body that
   stops early as a failed read, not as a complete song. In practice that looks like
-  fewer bytes than `Content-Length` and a connection that is not reused — with
-  `net/http` the client sees `unexpected EOF` while reading.
+  fewer bytes than `Content-Length` and a connection that is not reused — a client
+  sees the body end early (`unexpected EOF` in many HTTP clients).
 - The client's `Accept` header does not matter here — the content type comes from the
   record written at upload time.
 
@@ -585,8 +599,8 @@ other statuses are as above.
 
 A queue is one user's ordered list of songs. It stores only which songs and in which
 order — nothing about what filled it, so any source produces the same shape. That is the
-point: filling it from a playlist is one source, and a plain queue feature later is
-another source, not a different queue.
+point: filling it from a playlist is one source, and adding one song at a time is the
+same queue without a source, not a different queue.
 
 The queue is per user, positions are 1-based and contiguous like inside a playlist, a
 song may appear twice, and one queue holds at most 200 entries so one answer stays
@@ -607,7 +621,7 @@ client from building a playlist.
 | `track` | One song by itself | yes |
 
 Adding a source later (search results, "songs you uploaded") is one branch in
-`queueSongIDs`; nothing else about a queue changes.
+`queue::song_ids`; nothing else about a queue changes.
 
 #### `POST /api/queue`
 

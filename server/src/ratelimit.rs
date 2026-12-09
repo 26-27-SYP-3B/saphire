@@ -8,6 +8,10 @@ use axum::extract::Request;
 
 /// A per-IP token bucket. Separate per endpoint group, so a login flood cannot starve
 /// registration and a player that reads its queue cannot stop the library.
+/// The most buckets one limiter keeps. A map keyed by addresses is bounded by the addresses that
+/// exist; one keyed by a proxy's header is not, so it needs a number of its own.
+pub const MAX_BUCKETS: usize = 4096;
+
 pub struct RateLimiter {
     buckets: Mutex<HashMap<String, Bucket>>,
     capacity: usize,
@@ -40,6 +44,15 @@ pub fn allow(limiter: &RateLimiter, ip: &str) -> (bool, u64) {
 
     if !buckets.contains_key(ip) {
         prune(&mut buckets, now, limiter.capacity, limiter.refill);
+        // The keys come from addresses, and behind a trusted proxy from its header, so the map
+        // has to stay bounded by something other than the number of addresses that exist: the
+        // bucket that has been idle longest is dropped at the cap. It is the one closest to
+        // being refilled, so dropping it changes the least.
+        if buckets.len() >= MAX_BUCKETS
+            && let Some(oldest) = buckets.iter().min_by_key(|(_, bucket)| bucket.last).map(|(key, _)| key.clone())
+        {
+            buckets.remove(&oldest);
+        }
     }
 
     let bucket = buckets
@@ -140,12 +153,15 @@ fn forwarded_key(req: &Request, trusted: &[IpAddr]) -> Option<String> {
     }
 
     let forwarded = req.headers().get("x-forwarded-for")?;
-    let first = forwarded.to_str().ok()?.split(',').next()?.trim();
-    if first.is_empty() {
+    // The last entry, not the first: a proxy that appends (`$proxy_add_x_forwarded_for`, the
+    // common default) puts the address it saw at the end, and everything before it is whatever
+    // the client chose to send. The first entry would let a client mint its own bucket again.
+    let last = forwarded.to_str().ok()?.split(',').next_back()?.trim();
+    if last.is_empty() {
         return None;
     }
 
-    Some(peer_key(first))
+    Some(peer_key(last))
 }
 
 /// Whether the peer may name the caller: this machine, or an address the operator configured.
@@ -186,10 +202,12 @@ pub fn peer_key(remote: &str) -> String {
         },
     };
 
-    // A zone is part of the address, not of the port, so it belongs to the key.
+    // A zone (`fe80::1%eth0`) names the interface, not the client, and it is free text from a
+    // header when the peer is a proxy. It is dropped: two spellings of one address belonging to
+    // one bucket is the safer mistake, and the key stays short.
     match host.split_once('%') {
-        Some((address, zone)) => match address.parse::<IpAddr>() {
-            Ok(parsed) => format!("{parsed}%{zone}"),
+        Some((address, _)) => match address.parse::<IpAddr>() {
+            Ok(parsed) => parsed.to_string(),
             Err(_) => String::new(),
         },
         None => match host.parse::<IpAddr>() {

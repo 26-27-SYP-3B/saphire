@@ -114,6 +114,9 @@ pub fn rate_limited(message: &str, retry_after: u64) -> Response<Body> {
         StatusCode::TOO_MANY_REQUESTS,
         &[
             ("content-type", "application/json"),
+            // A 429 is about this caller too; a shared cache that kept it could keep
+            // answering "too many requests" after the window has passed.
+            ("cache-control", "no-store"),
             ("retry-after", &retry_after.to_string()),
         ],
         &serde_json::to_vec(&json!({ "error": message })).unwrap_or_default(),

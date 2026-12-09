@@ -92,3 +92,39 @@ async fn the_real_request_answers_the_origin_it_was_sent_with() {
     assert_eq!(reply.status, StatusCode::CREATED, "register without an origin -> {} ({})", reply.status, reply.body);
     assert_eq!(common::header(&reply, "access-control-allow-origin"), "", "no origin was sent, so none should be answered: {:?}", reply.headers);
 }
+
+// The page is served by this server, so its own origin needs no grant at all; a browser client
+// of another site must not get one. The development client (`flutter run -d chrome`) is on
+// localhost and is the one exception.
+#[tokio::test]
+async fn only_the_pages_own_origin_and_local_dev_clients_are_granted() {
+    let test = common::setup().await;
+
+    let cases = [
+        // A website somewhere else.
+        ("https://evil.example", "", ""),
+        // The page's own origin: Host matches the Origin's authority.
+        ("http://127.0.0.1:8080", "127.0.0.1:8080", "http://127.0.0.1:8080"),
+        // The development client on this machine.
+        ("http://localhost:53736", "127.0.0.1:8080", "http://localhost:53736"),
+        // A look-alike host must not pass for localhost.
+        ("http://localhost.evil.example", "127.0.0.1:8080", ""),
+        ("https://127.0.0.1.evil.example", "127.0.0.1:8080", ""),
+    ];
+
+    for (origin, host, want) in cases {
+        let mut headers = vec![("origin", origin)];
+        if !host.is_empty() {
+            headers.push(("host", host));
+        }
+
+        let reply = common::call(&test, "GET", "/api/session", b"", &headers).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "GET with origin {origin} -> {} ({})", reply.status, reply.body);
+        assert_eq!(
+            common::header(&reply, "access-control-allow-origin"),
+            want,
+            "origin {origin} with host {host:?} answered {:?}",
+            reply.headers
+        );
+    }
+}

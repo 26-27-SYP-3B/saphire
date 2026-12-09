@@ -138,6 +138,27 @@ async fn the_index_file_redirects_to_the_page_address() {
     assert_eq!(common::header(&reply, "location"), "./", "the redirect went to {:?}", common::header(&reply, "location"));
 }
 
+// The redirect layer cleans the path before a route is chosen, and copies the result into
+// `Location`. A backslash is a separator on Windows, so `/.\evil.example` would become a URL a
+// client can read as another host; such a path is answered, not redirected.
+#[tokio::test]
+async fn an_unclean_path_with_a_backslash_is_not_a_redirect() {
+    let mut test = common::setup().await;
+    let dir = tempfile::TempDir::new().expect("the test page folder");
+    page(&mut test, &dir);
+
+    for path in ["/./\\evil.example", "/a:b", "/static/..\\..\\x"] {
+        let reply = common::get(&test, path, "").await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "GET {path} -> {} ({})", reply.status, reply.body);
+        assert_eq!(
+            common::header(&reply, "location"),
+            "",
+            "GET {path} answered a redirect to {:?}",
+            common::header(&reply, "location")
+        );
+    }
+}
+
 // The page must not take over a path an API route owns. This is why it is mounted under a
 // prefix: a wrong-method request to an endpoint keeps the method answer the API documents.
 #[tokio::test]

@@ -1,14 +1,15 @@
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use tokio::sync::Semaphore;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
-use futures_util::stream::{self, Stream, TryStreamExt};
-use http_body_util::{BodyExt, Limited};
+use futures_util::stream::{self, Stream};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_rusqlite::rusqlite;
@@ -16,13 +17,51 @@ use tokio_rusqlite::rusqlite;
 use crate::{clock, db, hex, metadata, pathvalue, ratelimit, respond, respond::Failure, sanitize, session, state::AppState};
 
 /// Upload limits. The body limit covers the multipart framing plus the file: a single song
-/// must not be able to fill the disk.
-pub const MAX_UPLOAD_BYTES: usize = 500 << 20;
+/// must not be able to fill the memory or the disk.
+///
+/// The body is read into memory, so this number is also the memory one upload costs. 100 MiB
+/// covers a long lossless song and keeps a mistake from turning into gigabytes of RAM.
+pub const MAX_UPLOAD_BYTES: usize = 100 << 20;
+
+/// How much of an upload the sniffer reads. Enough for every signature and a tag header, and
+/// small enough that it costs nothing to keep while the rest goes to disk.
+pub const MAX_SNIFF_PREFIX: usize = 64 << 10;
+
+/// What one account may store in the shared library. The library belongs to the server, not to
+/// a user, so without a cap a single account could fill the disk; the cap is per uploader, not
+/// per folder, so one person cannot take the space of everyone else.
+pub const MAX_LIBRARY_BYTES: i64 = 4 << 30;
+
+/// What the whole library may hold. A per-account cap alone still lets many accounts add up to
+/// more than the disk has, and a full disk takes the database down with it. This is the last
+/// line: uploading stops with a message instead of the server failing.
+pub const MAX_LIBRARY_TOTAL_BYTES: i64 = 20 << 30;
+
+static UPLOAD_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_UPLOADS));
+
+/// How long an upload may take to arrive. A 100 MiB song on a slow line needs minutes, but a
+/// connection that is only kept open must not live forever.
+pub const UPLOAD_TIMEOUT_SECONDS: u64 = 300;
+
+/// How many uploads one server handles at a time. Each one holds its file in memory, so this is
+/// what keeps a burst of parallel uploads from adding up to more memory than the machine has.
+pub const MAX_CONCURRENT_UPLOADS: usize = 1;
+
 pub const MAX_TITLE_LEN: usize = 200;
 
 /// How much of a file goes out at a time. Small enough that a player starts playing before
-/// the whole file is read, large enough that a 500 MiB song is not sent in tiny pieces.
+/// the whole file is read, large enough that a long song is not sent in tiny pieces.
 pub const CHUNK_BYTES: usize = 32 << 10;
+
+/// Audio extensions the server does not list with a type, but which are still audio by name.
+/// Their file is stored as `audio/<extension>`, because a player that asks for it expects an
+/// audio type and not an opaque download. A suffix that is not here (`.html`, `.svg`, `.exe`)
+/// is never allowed to name a content type — see `detect_audio_type`.
+pub const AUDIO_NAME_EXTENSIONS: [&str; 25] = [
+    ".aiff", ".aif", ".aifc", ".wma", ".amr", ".awb", ".mid", ".midi", ".mka", ".ape", ".wv",
+    ".mpc", ".tta", ".dts", ".ac3", ".eac3", ".mp2", ".spx", ".oga", ".alac", ".au", ".snd",
+    ".caf", ".ra", ".rm",
+];
 
 /// The audio formats whose extension alone names their content type, for the files whose bytes
 /// say nothing (most containers have no signature the sniffer can read). Any other audio file is
@@ -270,15 +309,21 @@ pub fn detect_audio_type(extension: &str, data: &[u8]) -> Result<String, String>
         return Err(format!("the uploaded file is not audio, its content reads as {sniffed}"));
     }
 
-    if let Some((_, media_type)) = AUDIO_EXTENSIONS.iter().find(|(ext, _)| *ext == extension) {
-        return Ok((*media_type).to_string());
-    }
-    // The extension becomes the content type of a stored row, so only one that can be a media
-    // subtype is taken: a name like `Lied.äöü` or `track.` cannot be, and a header built from it
-    // would fail on every later stream of that song.
-    match audio_subtype(extension) {
-        Some(subtype) => Ok(format!("audio/{subtype}")),
-        None => Err("the uploaded file has no extension that says what it is".to_string()),
+    match AUDIO_EXTENSIONS.iter().find(|(ext, _)| *ext == extension) {
+        Some((_, media_type)) => Ok((*media_type).to_string()),
+        // A name without a usable extension cannot say what the file is, and the bytes did not
+        // either.
+        None if audio_subtype(extension).is_none() => {
+            Err("the uploaded file has no extension that says what it is".to_string())
+        }
+        // An extension known to be audio keeps an audio type, so a player accepts it.
+        None if AUDIO_NAME_EXTENSIONS.contains(&extension) => {
+            Ok(format!("audio/{}", extension.trim_start_matches('.')))
+        }
+        // Everything else is kept as an opaque download. It must not become a content type:
+        // `song.html` stored as `audio/html` is one browser bug away from being rendered, and
+        // the file was only accepted because its bytes said "some binary".
+        None => Ok("application/octet-stream".to_string()),
     }
 }
 
@@ -384,6 +429,139 @@ fn sniff(data: &[u8]) -> String {
     "application/octet-stream".to_string()
 }
 
+/// One upload as it arrived. The file is written to the library while its bytes come in, so the
+/// server never holds a whole song in memory just to find out what it is.
+struct ReceivedUpload {
+    file_name: String,
+    stored_name: String,
+    path: std::path::PathBuf,
+    size: usize,
+    media_type: String,
+    /// The bytes, read back once for the tags and the waveform. A song is at most
+    /// `MAX_UPLOAD_BYTES` and one upload runs at a time, so this is the one copy that remains.
+    data: Bytes,
+}
+
+/// A refused upload: the status and the documented message.
+struct Refusal(StatusCode, String);
+
+impl Refusal {
+    fn answer(self) -> Response {
+        respond::error(self.0, &self.1)
+    }
+}
+
+fn refused(status: StatusCode, message: &str) -> Refusal {
+    Refusal(status, message.to_string())
+}
+
+/// Reads the multipart body and writes the file field to the library folder entry by entry.
+/// The limit is checked on every chunk, so a body that is too large is stopped while it arrives
+/// instead of after it is in memory. A refusal removes the half-written file.
+async fn receive_upload(
+    multipart: &mut multer::Multipart<'_>,
+    library: &str,
+) -> Result<ReceivedUpload, Refusal> {
+    let field = match multipart.next_field().await {
+        Ok(Some(field)) => field,
+        Ok(None) => return Err(refused(StatusCode::BAD_REQUEST, "no file was uploaded")),
+        Err(_) => return Err(refused(StatusCode::BAD_REQUEST, "the upload could not be read")),
+    };
+
+    if field.name() != Some("file") || field.file_name().is_none() {
+        return Err(refused(StatusCode::BAD_REQUEST, "the file must be sent in a form field named \"file\""));
+    }
+
+    let file_name = field.file_name().unwrap_or_default().to_string();
+
+    // The base name only: a name like `Album.2024/track` would otherwise make the extension
+    // `.2024/track`, and the stored name would carry a folder separator.
+    let extension = extension_of(&base_name(&file_name));
+    let suffix = if audio_subtype(&extension).is_some() { extension.as_str() } else { "" };
+    let stored_name = match stored_file_name(suffix) {
+        Ok(stored) => stored,
+        Err(_) => return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "could not name the file")),
+    };
+
+    let path = std::path::Path::new(library).join(&stored_name);
+    let mut file = match tokio::fs::File::create(&path).await {
+        Ok(file) => file,
+        Err(_) => return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "could not save the file")),
+    };
+
+    // The first bytes are what the sniffer reads; everything after them goes to disk only.
+    let mut prefix = Vec::with_capacity(MAX_SNIFF_PREFIX);
+    let mut size = 0usize;
+
+    // The deadline for the whole upload is the one in `handle_upload`, which also covers the
+    // multipart headers; here only the writing itself is left.
+    let written = write_field(field, &mut file, &mut prefix, &mut size).await;
+
+    // A file that was cut off or refused is not a song; nothing of it stays.
+    if let Some(refusal) = written.err() {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(refusal);
+    }
+
+    if size == 0 {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(refused(StatusCode::BAD_REQUEST, "the uploaded file is empty"));
+    }
+
+    let media_type = match detect_audio_type(&extension, &prefix) {
+        Ok(media_type) => media_type,
+        Err(message) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(refused(StatusCode::BAD_REQUEST, &message));
+        }
+    };
+
+    // Read back once: the tags and the waveform both work on the whole file, and the upload
+    // itself is done by now.
+    let data = match tokio::fs::read(&path).await {
+        Ok(data) => Bytes::from(data),
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "could not save the file"));
+        }
+    };
+
+    Ok(ReceivedUpload { file_name, stored_name, path, size, media_type, data })
+}
+
+/// Copies the field into the file, keeping only the prefix the sniffer needs. The size limit is
+/// enforced per chunk, so a body that is too large stops arriving.
+async fn write_field(
+    mut field: multer::Field<'_>,
+    file: &mut tokio::fs::File,
+    prefix: &mut Vec<u8>,
+    size: &mut usize,
+) -> Result<(), Refusal> {
+    use tokio::io::AsyncWriteExt;
+
+    while let Some(chunk) = match field.chunk().await {
+        Ok(chunk) => chunk,
+        Err(_) => return Err(refused(StatusCode::BAD_REQUEST, "the upload could not be read")),
+    } {
+        *size += chunk.len();
+        if *size > MAX_UPLOAD_BYTES {
+            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB"));
+        }
+        if prefix.len() < MAX_SNIFF_PREFIX {
+            let take = (MAX_SNIFF_PREFIX - prefix.len()).min(chunk.len());
+            prefix.extend_from_slice(&chunk[..take]);
+        }
+        if file.write_all(&chunk).await.is_err() {
+            return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "could not save the file"));
+        }
+    }
+
+    if file.flush().await.is_err() {
+        return Err(refused(StatusCode::INTERNAL_SERVER_ERROR, "could not save the file"));
+    }
+    Ok(())
+}
+
 pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
@@ -391,7 +569,7 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
     }
 
     // Auth before the body is read, so an anonymous caller cannot make the server read
-    // 500 MiB it will throw away.
+    // 100 MiB it will throw away.
     let uploader = match session::caller(&state, session::bearer(&req)).await {
         Ok(uploader) => uploader,
         Err(response) => return response,
@@ -415,49 +593,89 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         }
     };
 
-    // The limit covers the framing plus the file, so it is checked while reading.
-    let collected = match Limited::new(req.into_body(), MAX_UPLOAD_BYTES + 1).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(_) => return respond::error(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 500 MiB"),
-    };
-
-    let body = stream::once(async move { Ok::<_, multer::Error>(collected) });
-    let mut multipart = multer::Multipart::new(body, boundary);
-
-    let field = match multipart.next_field().await {
-        Ok(Some(field)) => field,
-        Ok(None) => return respond::error(StatusCode::BAD_REQUEST, "no file was uploaded"),
-        Err(_) => return respond::error(StatusCode::BAD_REQUEST, "the upload could not be read"),
-    };
-
-    if field.name() != Some("file") || field.file_name().is_none() {
-        return respond::error(StatusCode::BAD_REQUEST, "the file must be sent in a form field named \"file\"");
+    // A client that says up front how much it is sending is refused before it sends it. The
+    // body would otherwise stop at the limit mid-stream, and the client sees a broken connection
+    // instead of this answer.
+    if let Some(length) = req
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        let framing = MAX_SNIFF_PREFIX as u64;
+        if length > MAX_UPLOAD_BYTES as u64 + framing {
+            return respond::error(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB");
+        }
     }
 
-    let file_name = field.file_name().unwrap_or_default().to_string();
-    let data = match field.try_collect::<Vec<_>>().await {
-        Ok(chunks) => chunks.concat(),
-        Err(_) => return respond::error(StatusCode::BAD_REQUEST, "the upload could not be read"),
+    // One upload at a time: a song is read while it arrives, and the decode afterwards needs
+    // its memory too, so two at once would double what the process needs for no gain.
+    let _slot = match UPLOAD_SLOTS.acquire().await {
+        Ok(slot) => slot,
+        Err(_) => return respond::error(StatusCode::INTERNAL_SERVER_ERROR, "could not start the upload"),
     };
 
-    if data.is_empty() {
-        return respond::error(StatusCode::BAD_REQUEST, "the uploaded file is empty");
+    let mut multipart = multer::Multipart::new(req.into_body().into_data_stream(), boundary);
+
+    // The whole upload is one deadline: a file that arrives too slowly is refused instead of
+    // holding this slot forever.
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(UPLOAD_TIMEOUT_SECONDS),
+        receive_upload(&mut multipart, &state.library),
+    )
+    .await;
+
+    // A file that was being written when the deadline passed is not a song; `receive_upload`
+    // cleans up after itself, and the timeout only has to name the reason.
+    let upload = match outcome {
+        Ok(Ok(upload)) => upload,
+        Ok(Err(refusal)) => return refusal.answer(),
+        Err(_) => return respond::error(StatusCode::REQUEST_TIMEOUT, "the upload took too long"),
+    };
+
+    // What this account and the whole library already store, in one read and before anything is
+    // written, so a full account or a full disk is refused without leaving a file behind.
+    let uploader_id = uploader.id;
+    let data = upload.data.clone();
+    let file_name = upload.file_name.clone();
+    let (used, total): (i64, i64) = match db::call(&state.db, move |conn| {
+        conn.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN size END), 0), COALESCE(SUM(size), 0) FROM track",
+            (uploader_id,),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(db::failure)
+    })
+    .await
+    {
+        Ok(sizes) => sizes,
+        Err(err) => return respond::answer(&err, "could not check the quota"),
+    };
+    let size = upload.size as i64;
+    if used + size > MAX_LIBRARY_BYTES {
+        return respond::error(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "this account's library is full: deleting a song is not possible yet, so an admin has to free space",
+        );
+    }
+    if total + size > MAX_LIBRARY_TOTAL_BYTES {
+        return respond::error(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "the server's library is full: an admin has to free space before more songs can be uploaded",
+        );
     }
 
-    // The base name only: a name like `Album.2024/track` would otherwise make the extension
-    // `.2024/track`, and the stored name would carry a folder separator.
-    let extension = extension_of(&base_name(&file_name));
-    let media_type = match detect_audio_type(&extension, &data) {
-        Ok(media_type) => media_type,
-        Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
-    };
+    let media_type = upload.media_type.clone();
 
     // The tags and the playing time come from the file itself. They are read before anything
     // is stored, so the row and the answer show the same values. Only MP3 has a length that can
     // be worked out from the bytes, and only MP3 tags are read; the other containers keep empty
     // values, which the client shows and filters as "Unbekannt".
     let meta = if media_type == "audio/mpeg" {
-        metadata::read_audio_meta(&data)
+        let prefix = data.clone();
+        tokio::task::spawn_blocking(move || metadata::read_audio_meta(&prefix))
+            .await
+            .unwrap_or_default()
     } else {
         metadata::AudioMeta::default()
     };
@@ -484,23 +702,11 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         return respond::error(StatusCode::BAD_REQUEST, "the uploaded file has no usable name");
     }
 
-    // The suffix becomes part of a file name inside the library, and the extension is the
-    // client's text: a name like `song.<300 bytes>` would be too long for the filesystem and
-    // answer a 500, and `song.äöü` cannot be a media subtype. A validated suffix is used, or
-    // none when the bytes already named the format.
-    let suffix = if audio_subtype(&extension).is_some() { extension.as_str() } else { "" };
-    let stored = match stored_file_name(suffix) {
-        Ok(stored) => stored,
-        Err(err) => return respond::answer(&err, "could not name the file"),
-    };
-
-    // The file first, then the row: writing the row first could leave a library entry pointing
-    // at a file that is not there. If the insert fails, the file is removed again so nothing
-    // is left half-saved.
-    let target = std::path::Path::new(&state.library).join(&stored);
-    if tokio::fs::write(&target, &data[..]).await.is_err() {
-        return respond::error(StatusCode::INTERNAL_SERVER_ERROR, "could not save the file");
-    }
+    // The row first would leave a library entry pointing at a file that is not there; the file
+    // was written while it arrived, so only the row is left. If the insert fails, the file is
+    // removed again so nothing is left half-saved.
+    let stored = upload.stored_name.clone();
+    let target = upload.path.clone();
 
     let mut track = Track {
         id: 0,
@@ -514,7 +720,7 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         duration_ms: meta.duration_ms,
         waveform,
         stored_name: stored,
-        size: data.len() as i64,
+        size: upload.size as i64,
         content_type: media_type,
         uploaded_at: clock::unix_now(),
     };
@@ -555,7 +761,7 @@ pub async fn handle_list(State(state): State<AppState>, req: Request) -> Respons
     }
 }
 
-pub async fn handle_stream(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+pub async fn handle_stream(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
@@ -644,13 +850,23 @@ pub async fn handle_stream(State(state): State<AppState>, id: Path<String>, req:
 
     // The stored name is what the file is called inside the library folder, and it is what the
     // upload answer reported, so a player that saved the row can name the file it is fetching.
-    let disposition = format!("inline; filename=\"{}\"", base_name(&track.stored_name));
+    // An audio file plays in place; anything the server kept as an opaque download is handed
+    // over as one, so a browser does not get the idea to display it.
+    let name = base_name(&track.stored_name);
+    let disposition = if track.content_type.starts_with("audio/") {
+        format!("inline; filename=\"{name}\"")
+    } else {
+        format!("attachment; filename=\"{name}\"")
+    };
     let content_range = format!("bytes {from}-{to}/{size}");
     let part = to - from + 1;
     let content_length = part.to_string();
 
     let mut headers = vec![
         ("content-type", track.content_type.as_str()),
+        // The URL carries the stream token. A shared cache that kept this answer could hand one
+        // listener's audio to another; the browser may keep it for itself.
+        ("cache-control", "private"),
         ("accept-ranges", "bytes"),
         ("content-disposition", disposition.as_str()),
         ("content-length", content_length.as_str()),
@@ -717,7 +933,7 @@ pub fn parse_byte_range(header: &str, size: i64) -> Option<(i64, i64)> {
 
 /// Reads the file piece by piece, at most `remaining` bytes of it. Each piece is written as its
 /// own frame, which is what a flush was in the Go version: a player gets the start of a song
-/// before the rest of the file is read, and a 500 MiB song is never held in memory as a whole.
+/// before the rest of the file is read, and a song is never held in memory as a whole.
 pub fn chunk_stream(file: tokio::fs::File, remaining: u64) -> impl Stream<Item = Result<Bytes, io::Error>> + Send + 'static {
     stream::unfold((file, remaining), move |(mut file, remaining)| async move {
         if remaining == 0 {

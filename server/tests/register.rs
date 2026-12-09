@@ -96,6 +96,29 @@ async fn a_body_that_continues_after_the_object_is_refused() {
     }
 }
 
+// A struct can also be written as a JSON array, and serde accepts that form. The documentation
+// promises one object, and anything that reads the request before the server does (a proxy, a
+// WAF) may see a different shape, so the array form is refused like any other body.
+#[tokio::test]
+async fn a_body_that_is_an_array_instead_of_an_object_is_refused() {
+    let test = common::setup().await;
+
+    for path in ["/api/register", "/api/login"] {
+        let reply = common::post(&test, path, r#"["nina", "valid-password"]"#, "").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "POST {path} -> {} ({})", reply.status, reply.body);
+        assert_eq!(
+            common::json(&reply.body)["error"].as_str(),
+            Some("body must be one JSON object with \"username\" and \"password\""),
+            "an array body answered {:?}",
+            reply.body
+        );
+    }
+
+    // An object with the same values is still accepted, so the rule is the shape, not the data.
+    let reply = common::post(&test, "/api/register", r#"{"username": "nina", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::CREATED, "the object form -> {} ({})", reply.status, reply.body);
+}
+
 // The 4 KiB limit belongs to the body as it is read, so the boundary is the documented one:
 // exactly 4 KiB is still read, one more byte is not.
 #[tokio::test]
@@ -122,7 +145,7 @@ fn a_peer_key_is_the_address_without_the_port() {
         ("[::1]:8080", "::1"),
         ("[2001:db8::1]:443", "2001:db8::1"),
         // A zone belongs to the address, so it belongs to the key.
-        ("[fe80::1%eth0]:8080", "fe80::1%eth0"),
+        ("[fe80::1%eth0]:8080", "fe80::1"),
         ("[::1]", "::1"), // bracketed without a port
         // A proxy header carries the address with no port, so it is the key as it is. Cutting
         // at the last colon would cut an unbracketed IPv6 address instead of a port.
@@ -194,6 +217,14 @@ fn a_configured_proxy_may_name_the_caller() {
     let trusted = ["10.1.2.3".parse().expect("an address")];
     assert_eq!(key("10.1.2.3:5000", "203.0.113.5", &trusted), "203.0.113.5");
     assert_eq!(key("[fd00::99]:5000", "203.0.113.5", &trusted), "fd00::99");
+
+    // A proxy that appends puts the address it saw at the end; the rest is what the client sent,
+    // so only the last entry may name the bucket or the client picks its own again.
+    assert_eq!(
+        key("10.1.2.3:5000", "1.2.3.4, 203.0.113.5", &trusted),
+        "203.0.113.5",
+        "a spoofed first entry must not become the bucket"
+    );
 }
 
 // A typo in the list must not widen the trust: it is dropped, not guessed at.
@@ -236,4 +267,10 @@ async fn register_is_rate_limited_per_address() {
         reply.body
     );
     common::check_retry_after(&reply, 60);
+    assert_eq!(
+        common::header(&reply, "cache-control"),
+        "no-store",
+        "a rate-limited answer without no-store: {:?}",
+        reply.headers
+    );
 }

@@ -1,6 +1,6 @@
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderValue, Method, StatusCode};
+use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::Response;
 
@@ -19,6 +19,12 @@ pub async fn middleware(req: Request, next: Next) -> Response {
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_string();
+    // Read before the request is moved on, and used to recognise the page's own origin.
+    let host = req
+        .headers()
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .map(|host| host.to_string());
 
     let mut response = if req.method() == Method::OPTIONS {
         preflight()
@@ -34,9 +40,10 @@ pub async fn middleware(req: Request, next: Next) -> Response {
         .headers_mut()
         .insert("x-content-type-options", HeaderValue::from_static("nosniff"));
 
-    if origin.is_empty() {
+    if origin.is_empty() || !allowed_origin(&origin, host.as_deref()) {
         // A client that is not a browser sends no Origin; then nothing belongs on the answer,
-        // and the endpoint still works.
+        // and the endpoint still works. An Origin that is not the page's own and not a
+        // development client on this machine gets no grant either.
         return response;
     }
 
@@ -61,4 +68,25 @@ fn preflight() -> Response {
         .header("access-control-max-age", "600")
         .body(Body::empty())
         .expect("a response with only a status and known header names")
+}
+
+/// The origins a browser may call this API from: the page's own origin (this server serves it)
+/// and a development client on this machine (`flutter run -d chrome` picks a random localhost
+/// port). Reflecting every origin would grant every website the ability to read the answers it
+/// can ask for; a bearer token still has to be sent by the caller, so this is the second lock,
+/// not the first — but it costs nothing to keep it closed.
+fn allowed_origin(origin: &str, host: Option<&str>) -> bool {
+    let Ok(uri) = origin.parse::<Uri>() else {
+        return false;
+    };
+    let Some(origin_host) = uri.host() else {
+        return false;
+    };
+    if matches!(origin_host, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+        return true;
+    }
+    match (uri.authority(), host) {
+        (Some(authority), Some(host)) => authority.as_str().eq_ignore_ascii_case(host),
+        _ => false,
+    }
 }

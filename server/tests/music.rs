@@ -450,7 +450,7 @@ async fn upload_rejects_bad_uploads() {
         ("wrong field name", "upload", "song.flac", common::not_audio(), StatusCode::BAD_REQUEST),
         ("no file at all", "", "", Vec::new(), StatusCode::BAD_REQUEST),
         (
-            "larger than 500 MiB",
+            "larger than the limit",
             "file",
             "big.wav",
             vec![0u8; music::MAX_UPLOAD_BYTES + 1],
@@ -577,6 +577,63 @@ async fn an_audio_format_the_table_does_not_list_is_accepted() {
     assert_eq!(track["content_type"].as_str(), Some("audio/aiff"), "the extension does not name the type: {}", reply.body);
     let stored = track["stored_name"].as_str().unwrap_or_default();
     assert!(stored.ends_with(".aiff"), "the extension is not kept: {stored}");
+}
+
+// A binary file whose name is not an audio format must not become a content type: `song.html`
+// stored as `audio/html` is one browser bug away from being rendered. It is accepted (the bytes
+// said "some binary") but kept and served as an opaque download.
+#[tokio::test]
+async fn a_binary_file_with_a_non_audio_suffix_is_kept_as_a_download() {
+    let test = common::setup().await;
+    let token = common::token(&test, "lukas", "valid-password").await;
+
+    // No signature the sniffer knows, so the bytes answer as plain binary and the name decides.
+    let blob = [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x41, 0x42];
+
+    for name in ["song.html", "cover.svg", "virus.exe", "song.aiff"] {
+        let reply = common::upload(&test, &token, "file", name, &blob).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{name} upload -> {} ({})", reply.status, reply.body);
+
+        let track = common::json(&reply.body);
+        let want = if name.ends_with(".aiff") { "audio/aiff" } else { "application/octet-stream" };
+        assert_eq!(track["content_type"].as_str(), Some(want), "{name} was stored as {:?}", track["content_type"]);
+
+        let id = track["id"].as_i64().expect("an id");
+        let stream = common::get(&test, &format!("/api/music/{id}"), &token).await;
+        assert_eq!(stream.status, StatusCode::OK, "stream {name} -> {} ({})", stream.status, stream.body);
+
+        let disposition = common::header(&stream, "content-disposition");
+        let want_disposition = if name.ends_with(".aiff") { "inline" } else { "attachment" };
+        assert!(
+            disposition.starts_with(want_disposition),
+            "{name} was served with {disposition:?}, wanted {want_disposition}"
+        );
+        assert_eq!(common::header(&stream, "x-content-type-options"), "nosniff", "stream {name} without nosniff");
+    }
+}
+
+// A path value that is not UTF-8 is refused by the extractor, and it has to be refused in the
+// shape this API documents: a plain-text 400 with the framework's wording is not that shape.
+#[tokio::test]
+async fn a_path_that_is_not_utf8_answers_the_json_shape() {
+    let test = common::setup().await;
+    let token = common::token(&test, "lukas", "valid-password").await;
+
+    for path in ["/api/music/%FF", "/api/music/1%FF", "/api/music/%C3"] {
+        let reply = common::get(&test, path, &token).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "GET {path} -> {} ({})", reply.status, reply.body);
+        assert!(
+            common::header(&reply, "content-type").contains("application/json"),
+            "GET {path} answered {:?}",
+            common::header(&reply, "content-type")
+        );
+        assert_eq!(
+            common::json(&reply.body)["error"].as_str(),
+            Some("the path value must be valid UTF-8"),
+            "GET {path} answered {:?}",
+            reply.body
+        );
+    }
 }
 
 #[tokio::test]

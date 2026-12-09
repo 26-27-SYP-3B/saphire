@@ -87,7 +87,7 @@ pub fn find_stream(conn: &rusqlite::Connection, token: &str) -> Result<(), Failu
         Err(err) => return Err(err),
     };
 
-    if clock::unix_now() > expires_at {
+    if clock::unix_now() >= expires_at {
         conn.execute("DELETE FROM stream_session WHERE token_hash = ?1", (&token_hash,))
             .map_err(db::failure)?;
         return Err(Failure::SessionNotFound);
@@ -158,7 +158,7 @@ pub fn find(conn: &rusqlite::Connection, token: &str) -> Result<Session, Failure
         Err(err) => return Err(err),
     };
 
-    if clock::unix_now() > row.expires_at {
+    if clock::unix_now() >= row.expires_at {
         conn.execute("DELETE FROM session WHERE token_hash = ?1", (&row.token_hash,))
             .map_err(db::failure)?;
         return Err(Failure::SessionNotFound);
@@ -176,7 +176,17 @@ pub fn find(conn: &rusqlite::Connection, token: &str) -> Result<Session, Failure
 /// connection.
 pub fn bearer(req: &Request) -> Option<String> {
     let auth = req.headers().get("authorization")?.to_str().ok()?;
-    Some(auth.strip_prefix("Bearer ")?.to_string())
+    // The scheme is case-insensitive in HTTP, and a client that writes `bearer` means the same
+    // thing. Only the token itself is exact.
+    let (scheme, token) = auth.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return None;
+    }
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    Some(token.to_string())
 }
 
 /// Resolves a session token to the user the session belongs to. Every protected endpoint answers
