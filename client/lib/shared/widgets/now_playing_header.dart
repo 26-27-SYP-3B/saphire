@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/theme.dart';
 import '../../features/player/domain/player.dart';
 import 'track_art.dart';
 
-/// The top of the desktop right column: the cover, the title and the artist of the song that
-/// is playing, the way Spotify's "Now playing" view starts. The queue follows below it, so the
-/// whole column says the same thing as the player bar.
+/// The top of the right column: the cover, title and artist of the song that is playing.
+/// A quiet heading and a plain row, so the queue below starts without a second card.
 class NowPlayingHeader extends StatefulWidget {
   const NowPlayingHeader({super.key, required this.player});
 
@@ -56,9 +56,10 @@ class _NowPlayingHeaderState extends State<NowPlayingHeader> {
             children: [
               TrackArt(
                 cover: cover,
-                size: 96,
-                radius: 8,
+                size: 88,
+                radius: 12,
                 icon: Icons.music_note,
+                label: title,
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -85,8 +86,8 @@ class _NowPlayingHeaderState extends State<NowPlayingHeader> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          const Divider(height: 1),
+          const SizedBox(height: 14),
+          Divider(height: 1, color: DreamTokens.of(context).border),
         ],
       ),
     );

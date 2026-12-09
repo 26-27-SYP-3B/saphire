@@ -68,7 +68,10 @@ class _SaphireAppState extends State<SaphireApp> {
   Widget build(BuildContext context) {
     return MaterialApp.router(
       title: 'Saphire',
+      debugShowCheckedModeBanner: false,
       theme: buildTheme(),
+      darkTheme: buildTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
       routerConfig: buildRouter(
         auth: widget.repository,
         uploads: widget.uploads,

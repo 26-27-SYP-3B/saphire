@@ -35,6 +35,10 @@ pub enum Failure {
     PositionNotThere { container: &'static str, position: i64 },
     PlaylistFull,
     QueueFull,
+    /// The upload would pass the account's own storage cap.
+    QuotaAccount,
+    /// The upload would pass the whole library's cap.
+    QuotaServer,
     /// A queue source the server does not know. The handler names it before resolving the
     /// source, so the same wording is seen from either place.
     QueueSource,
@@ -57,6 +61,14 @@ impl fmt::Display for Failure {
             }
             Failure::PlaylistFull => write!(f, "a playlist holds at most {} songs", playlist::MAX_SONGS),
             Failure::QueueFull => write!(f, "the queue holds at most {} songs", queue::MAX_ENTRIES),
+            Failure::QuotaAccount => write!(
+                f,
+                "this account's library is full: deleting a song is not possible yet, so an admin has to free space"
+            ),
+            Failure::QuotaServer => write!(
+                f,
+                "the server's library is full: an admin has to free space before more songs can be uploaded"
+            ),
             Failure::QueueSource => write!(f, "{}", queue::source_message()),
             Failure::Db(text) => write!(f, "{text}"),
         }
@@ -65,8 +77,16 @@ impl fmt::Display for Failure {
 
 /// Every answer that is JSON goes through here, so the content type and
 /// `X-Content-Type-Options` are never forgotten.
+///
+/// `no-store` because an API answer belongs to the caller: playlists, the queue and the
+/// account are one person's, and a shared cache that kept them could hand one caller another's
+/// list. The library happens to be shared today; the rule is still about who asked.
 pub fn json<T: Serialize>(status: StatusCode, value: &T) -> Response<Body> {
-    build(status, &[("content-type", "application/json")], &serde_json::to_vec(value).unwrap_or_default())
+    build(
+        status,
+        &[("content-type", "application/json"), ("cache-control", "no-store")],
+        &serde_json::to_vec(value).unwrap_or_default(),
+    )
 }
 
 /// An answer whose body is not JSON — the streamed file of a song. `X-Content-Type-Options`
@@ -106,6 +126,9 @@ pub fn rate_limited(message: &str, retry_after: u64) -> Response<Body> {
         StatusCode::TOO_MANY_REQUESTS,
         &[
             ("content-type", "application/json"),
+            // A 429 is about this caller too; a shared cache that kept it could keep
+            // answering "too many requests" after the window has passed.
+            ("cache-control", "no-store"),
             ("retry-after", &retry_after.to_string()),
         ],
         &serde_json::to_vec(&json!({ "error": message })).unwrap_or_default(),
@@ -113,10 +136,13 @@ pub fn rate_limited(message: &str, retry_after: u64) -> Response<Body> {
 }
 
 /// A successful delete. There is no body, so the content type must not be set: a 204 that
-/// claims one is what a client has to read as "nothing to parse".
+/// claims one is what a client has to read as "nothing to parse". It still carries the two
+/// headers every answer carries, so a 204 is not the one place the rule is missing.
 pub fn no_content() -> Response<Body> {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
         .body(Body::empty())
         .expect("a response with only a status")
 }
@@ -143,6 +169,7 @@ pub fn answer(err: &Failure, db_message: &str) -> Response<Body> {
         Failure::Unique => StatusCode::CONFLICT,
         Failure::PlaylistNotYours | Failure::SongNotInLibrary | Failure::PositionNotThere { .. } => StatusCode::NOT_FOUND,
         Failure::PlaylistFull | Failure::QueueFull | Failure::QueueSource => StatusCode::BAD_REQUEST,
+        Failure::QuotaAccount | Failure::QuotaServer => StatusCode::INSUFFICIENT_STORAGE,
     };
 
     // The wording comes from `Display`, so the answer and the log line cannot disagree about

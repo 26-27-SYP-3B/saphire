@@ -4,8 +4,10 @@ use axum::response::Response;
 use axum::routing::post;
 use axum::Router;
 use serde::Deserialize;
+use std::sync::{Arc, LazyLock};
+use tokio::sync::Semaphore;
 
-use crate::{db, jsonbody, ratelimit, respond, sanitize, state::AppState, user};
+use crate::{db, jsonbody, ratelimit, respond, respond::Failure, sanitize, state::AppState, user};
 
 pub const MIN_USERNAME_LEN: usize = 3;
 pub const MAX_USERNAME_LEN: usize = 32;
@@ -30,6 +32,50 @@ pub fn normalize_username(name: &str) -> String {
 
 pub fn allowed_username(name: &str) -> bool {
     name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'))
+}
+
+/// How many bcrypt operations may run at the same time. Cost 12 is about 300 ms of CPU on
+/// purpose, so an unbounded number of them — a burst of logins — would saturate every core and
+/// slow down the whole server, not only the login. Two keep a small machine responsive while a
+/// normal login still finishes without waiting.
+pub const HASH_CONCURRENCY: usize = 2;
+
+static HASH_PERMITS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(HASH_CONCURRENCY)));
+
+/// Hashes a password off the request thread. bcrypt on the runtime thread would block one worker
+/// for those 300 ms, and a few parallel logins would stall every other request on the server.
+///
+/// The permit is moved into the blocking task, not held by the request: a client that disconnects
+/// drops the handler future, and a permit released then would let another hash start while the
+/// first one still runs — the cap would only hold for requests that stay connected.
+pub async fn hash_password(password: String) -> Result<String, Failure> {
+    let permit = HASH_PERMITS
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| Failure::Db("hashing is not available".to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        bcrypt::hash(&password, BCRYPT_COST)
+    })
+    .await
+    .map_err(|_| Failure::Db("hashing failed".to_string()))?
+    .map_err(|_| Failure::Db("hashing failed".to_string()))
+}
+
+/// The other half: comparing a password against a stored hash, also off the request thread and
+/// under the same cap, so an unknown user and a wrong password cost the same.
+pub async fn verify_password(password: String, hash: String) -> bool {
+    let Ok(permit) = HASH_PERMITS.clone().acquire_owned().await else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        bcrypt::verify(&password, &hash).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Reports the first problem with the input, or nothing if it is acceptable. This is the
@@ -73,7 +119,7 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
 
     // Hashed before the insert is attempted, so the time an answer takes does not reveal
     // whether the username exists. The plain password is never stored or returned.
-    let hash = match bcrypt::hash(&body.password, BCRYPT_COST) {
+    let hash = match hash_password(body.password).await {
         Ok(hash) => hash,
         Err(_) => return respond::error(StatusCode::INTERNAL_SERVER_ERROR, "could not hash password"),
     };

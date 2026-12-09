@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
-import '../../../shared/utils/cover_color.dart';
+import '../../../shared/widgets/dream.dart';
 import '../domain/player.dart';
 import '../domain/queue.dart';
 
@@ -62,10 +61,8 @@ class _PlayerViewState extends State<PlayerView> {
     // A song that ends on its own has no tap behind it, so without a listener this view would keep
     // showing the song that just finished.
     _at = widget.player.position;
-    _refreshCoverColor();
     _changes = widget.player.changes.listen((_) {
       if (mounted) {
-        _refreshCoverColor();
         setState(() {
           // A different song starts at its own position, not at the one the last song ended on.
           _at = widget.player.position;
@@ -102,24 +99,6 @@ class _PlayerViewState extends State<PlayerView> {
     }
   }
 
-  /// Reads one colour from the local cover for the background gradient. A cover that is
-  /// already the one in memory is not decoded again.
-  Uint8List? _colorCover;
-  Color? _coverColor;
-
-  void _refreshCoverColor() {
-    final cover = widget.player.localCurrent?.cover;
-    if (identical(cover, _colorCover)) return;
-    _colorCover = cover;
-    _coverColor = null;
-    if (cover == null) return;
-    coverColor(cover).then((color) {
-      if (mounted && identical(_colorCover, cover)) {
-        setState(() => _coverColor = color);
-      }
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -134,15 +113,10 @@ class _PlayerViewState extends State<PlayerView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // A phone has no room for a small card in the middle: the player fills the screen the
-        // way the app does. A wider window gets the centred card the mock shows.
-        final phone = constraints.maxWidth < 600;
-        final width = phone
-            ? constraints.maxWidth - 24
-            : math.min(constraints.maxWidth - 48, 480.0);
-        final height = phone
-            ? constraints.maxHeight - 24
-            : math.min(constraints.maxHeight - 48, width * 1.6);
+        // The shell only draws this view below its sidebar breakpoint, where the player is
+        // the page and not a centred card with an empty frame around it.
+        final width = constraints.maxWidth - 24;
+        final height = constraints.maxHeight - 24;
         // The fixed parts below the cover (title, seek line, transport, extra controls and the
         // queue/share row) are about 315 px tall. The cover takes the rest, and the card scrolls
         // when the window is shorter than that, so a landscape phone keeps every control instead
@@ -161,32 +135,11 @@ class _PlayerViewState extends State<PlayerView> {
             key: const ValueKey('player'),
             direction: DismissDirection.down,
             onDismissed: (_) => widget.onClose?.call(),
-            child: Container(
+            child: DreamCard(
               width: width,
               height: height,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    _coverColor == null
-                        ? fieldBackground
-                        : Color.lerp(_coverColor, fieldBackground, 0.45)!,
-                    playerCard,
-                    canvas,
-                  ],
-                  stops: const [0, 0.55, 1],
-                ),
-                border: Border.all(color: playerCardBorder),
-                borderRadius: BorderRadius.circular(36),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    blurRadius: 30,
-                    offset: const Offset(0, 18),
-                  ),
-                ],
-              ),
+              radius: 24,
+              shadow: true,
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
               child: SingleChildScrollView(
                 physics: scrolls ? null : const NeverScrollableScrollPhysics(),
@@ -204,8 +157,6 @@ class _PlayerViewState extends State<PlayerView> {
                           child: Text(
                             title ?? 'Nichts wird abgespielt',
                             style: theme.textTheme.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.9,
                               color: scheme.onSurface,
                             ),
                             maxLines: 1,
@@ -222,7 +173,7 @@ class _PlayerViewState extends State<PlayerView> {
                                 ? Icons.favorite
                                 : Icons.favorite_border,
                             color: widget.player.isLiked
-                                ? accentBright
+                                ? DreamTokens.of(context).accent
                                 : scheme.onSurfaceVariant,
                           ),
                         ),
@@ -258,8 +209,8 @@ class _PlayerViewState extends State<PlayerView> {
     );
   }
 
-  /// The cover area. The library keeps no picture per song, so the placeholder is a soft navy to
-  /// warm gradient with the app's note mark; it is the same size a real cover would use.
+  /// The cover area. A server song has no picture yet, so the placeholder is a quiet tile with
+  /// the app's note mark; it is the same size a real cover would use.
   Widget _cover(BuildContext context, String? title, double sheetHeight) {
     final entries = _queueEntries();
     final current = _queueCurrent(entries);
@@ -269,47 +220,37 @@ class _PlayerViewState extends State<PlayerView> {
         Positioned.fill(
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(28),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [canvas, fieldBackground, elevated],
-                stops: [0, 0.55, 1],
-              ),
+              color: DreamTokens.of(context).bgRaised,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: DreamTokens.of(context).border),
             ),
             child: Center(
-              child: Icon(
-                Icons.music_note,
-                size: 72,
-                color: bodyText.withValues(alpha: 0.06),
-              ),
+              child: title == null
+                  ? Icon(
+                      Icons.music_note,
+                      size: 64,
+                      color: DreamTokens.of(context).textMuted,
+                    )
+                  : Text(
+                      String.fromCharCode(
+                        title.trim().isEmpty ? 63 : title.trim().runes.first,
+                      ).toUpperCase(),
+                      style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                        fontSize: 96,
+                        color: DreamTokens.of(context).accentText,
+                      ),
+                    ),
             ),
           ),
         ),
-        // The tags of a local file may carry a cover; a server song has none yet. The image
-        // is darkened towards the bottom so the controls that float over it stay readable.
+        // The tags of a local file may carry a cover; a server song has none yet.
         if (widget.player.localCurrent?.cover != null)
           Positioned.fill(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.memory(
-                    widget.player.localCurrent!.cover!,
-                    fit: BoxFit.cover,
-                  ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, canvas],
-                        stops: [0.45, 1],
-                      ),
-                    ),
-                  ),
-                ],
+              borderRadius: BorderRadius.circular(16),
+              child: Image.memory(
+                widget.player.localCurrent!.cover!,
+                fit: BoxFit.cover,
               ),
             ),
           ),
@@ -317,22 +258,34 @@ class _PlayerViewState extends State<PlayerView> {
           Positioned(
             left: 8,
             top: 8,
-            child: IconButton(
-              tooltip: 'Player schließen',
-              onPressed: widget.onClose,
-              icon: const Icon(Icons.keyboard_arrow_down),
-              color: bodyText.withValues(alpha: 0.72),
+            // The button floats over the cover, which can be any picture; a solid chip keeps
+            // it readable instead of relying on the artwork behind it.
+            child: Container(
+              decoration: BoxDecoration(
+                color: DreamTokens.of(context).surface,
+                shape: BoxShape.circle,
+                border: Border.all(color: DreamTokens.of(context).border),
+              ),
+              child: IconButton(
+                tooltip: 'Player schließen',
+                onPressed: widget.onClose,
+                icon: const Icon(Icons.keyboard_arrow_down),
+                color: DreamTokens.of(context).text,
+              ),
             ),
           ),
         if (title == null)
-          const Positioned(
+          Positioned(
             left: 0,
             right: 0,
             bottom: 14,
             child: Text(
               'Kein Lied geöffnet',
               textAlign: TextAlign.center,
-              style: TextStyle(color: mutedText, fontSize: 12),
+              style: TextStyle(
+                color: DreamTokens.of(context).textMuted,
+                fontSize: 12,
+              ),
             ),
           ),
         if (_queueOpen)
@@ -406,13 +359,14 @@ class _PlayerViewState extends State<PlayerView> {
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 4,
-                activeTrackColor: bodyText,
-                inactiveTrackColor: playerBarMuted,
-                disabledActiveTrackColor: hairline,
-                disabledInactiveTrackColor: playerBarMuted,
-                thumbColor: bodyText,
-                disabledThumbColor: mutedText,
-                overlayColor: bodyText.withValues(alpha: 0.12),
+                activeTrackColor: DreamTokens.of(context).accent,
+                inactiveTrackColor: DreamTokens.of(context).border,
+                disabledActiveTrackColor: DreamTokens.of(context).border,
+                disabledInactiveTrackColor: DreamTokens.of(context).border,
+                thumbColor: DreamTokens.of(context).accent,
+                disabledThumbColor: DreamTokens.of(context).textMuted,
+                overlayColor: DreamTokens.of(context).accent
+                    .withValues(alpha: 0.12),
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
               ),
@@ -472,7 +426,7 @@ class _PlayerViewState extends State<PlayerView> {
               Icons.shuffle,
               size: 22,
               color: widget.player.shuffle
-                  ? playerAccent
+                  ? DreamTokens.of(context).accent
                   : scheme.onSurfaceVariant,
             ),
           ),
@@ -507,7 +461,7 @@ class _PlayerViewState extends State<PlayerView> {
               Icons.repeat_one,
               size: 22,
               color: widget.player.repeatOne
-                  ? playerAccent
+                  ? DreamTokens.of(context).accent
                   : scheme.onSurfaceVariant,
             ),
           ),
@@ -517,31 +471,19 @@ class _PlayerViewState extends State<PlayerView> {
   }
 
   Widget _playButton(bool playing, bool disabled) {
-    return Container(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: IconButton(
-        tooltip: playing ? 'Pause' : 'Wiedergeben',
-        onPressed: disabled
-            ? null
-            : () => _run(playing ? widget.player.pause : widget.player.resume),
-        icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-        iconSize: 34,
-        style: IconButton.styleFrom(
-          backgroundColor: bodyText,
-          foregroundColor: canvas,
-          disabledBackgroundColor: hairline,
-          minimumSize: const Size(56, 56),
-          shape: const CircleBorder(),
-        ),
+    return IconButton(
+      tooltip: playing ? 'Pause' : 'Wiedergeben',
+      onPressed: disabled
+          ? null
+          : () => _run(playing ? widget.player.pause : widget.player.resume),
+      icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+      iconSize: 34,
+      style: IconButton.styleFrom(
+        backgroundColor: DreamTokens.of(context).accentButton,
+        foregroundColor: DreamTokens.of(context).onAccent,
+        disabledBackgroundColor: DreamTokens.of(context).border,
+        minimumSize: const Size(56, 56),
+        shape: const CircleBorder(),
       ),
     );
   }
@@ -559,11 +501,13 @@ class _PlayerViewState extends State<PlayerView> {
           icon: Icon(
             Icons.queue_music,
             size: 20,
-            color: _queueOpen ? accentBright : null,
+            color: _queueOpen ? DreamTokens.of(context).accent : null,
           ),
           label: Text(
             'Warteschlange',
-            style: TextStyle(color: _queueOpen ? accentBright : null),
+            style: TextStyle(
+              color: _queueOpen ? DreamTokens.of(context).accentText : null,
+            ),
           ),
         ),
       ),
@@ -586,18 +530,18 @@ class _PlayerViewState extends State<PlayerView> {
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+            color: DreamTokens.of(context).shadowPop,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: Material(
-        color: elevated,
+        color: DreamTokens.of(context).surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: playerCardBorder),
+          side: BorderSide(color: DreamTokens.of(context).border),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -633,7 +577,7 @@ class _PlayerViewState extends State<PlayerView> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: playerCardBorder),
+            Divider(height: 1, color: DreamTokens.of(context).border),
             Expanded(
               child: entries.isEmpty
                   ? Center(
@@ -681,7 +625,9 @@ class _PlayerViewState extends State<PlayerView> {
                 '${index + 1}',
                 textAlign: TextAlign.right,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: active ? playerAccent : scheme.onSurfaceVariant,
+                  color: active
+                      ? DreamTokens.of(context).accentText
+                      : scheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -693,7 +639,9 @@ class _PlayerViewState extends State<PlayerView> {
                   Text(
                     entry.title,
                     style: theme.textTheme.labelLarge?.copyWith(
-                      color: active ? playerAccent : scheme.onSurface,
+                      color: active
+                          ? DreamTokens.of(context).accentText
+                          : scheme.onSurface,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

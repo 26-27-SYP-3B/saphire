@@ -50,12 +50,12 @@ USER saphire
 EXPOSE 8080
 
 # A healthcheck that answers HTTP rather than only opening a port. Every API endpoint needs a
-# session, so the page is the path that answers 200 without credentials; the mount is used
-# rather than a file inside it, because `/static/index.html` is redirected. The address is an
-# IPv4 literal because the server binds 0.0.0.0, so `localhost` inside the container resolves
-# to ::1 and is refused. busybox wget is already in the base image, so nothing is installed for
-# this. The check reports health; nothing here restarts an unhealthy container.
+# session, so the app at the root is the path that answers 200 without credentials. The
+# address is an IPv4 literal because the server binds 0.0.0.0, so `localhost` inside the
+# container resolves to ::1 and is refused. busybox wget is already in the base image, so
+# nothing is installed for this. The check reports health; nothing here restarts an unhealthy
+# container.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget -qO- "http://127.0.0.1:${PORT:-8080}/static/" >/dev/null || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT:-8080}/" >/dev/null || exit 1
 
 CMD ["/app/saphire-server"]
