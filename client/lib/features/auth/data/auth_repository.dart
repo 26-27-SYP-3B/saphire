@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 
 import '../../../core/api/server_error.dart';
@@ -104,13 +106,19 @@ class AuthRepository {
     if (token == null) return;
 
     try {
-      await _dio.post(
-        '$apiBaseUrl/api/logout',
-        options: Options(headers: {'Authorization': 'Bearer $token'}),
-      );
+      // Bounded: the settings and setup pages await this call while they switch the app over,
+      // and a server that does not answer must not keep them waiting.
+      await _dio
+          .post(
+            '$apiBaseUrl/api/logout',
+            options: Options(headers: {'Authorization': 'Bearer $token'}),
+          )
+          .timeout(const Duration(seconds: 5));
     } on DioException {
       // A logout that could not reach the server is still a logout on this device; the token
       // expires on its own.
+    } on TimeoutException {
+      // Same: the device is logged out, the server row runs out with its TTL.
     }
   }
 }
