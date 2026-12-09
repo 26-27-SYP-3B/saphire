@@ -85,6 +85,12 @@ class AppShell extends StatefulWidget {
   static const double queueWidth = 340;
   static const double wideAt = 800;
 
+  /// The edge every page starts and ends at. A page's header and the content below it read
+  /// this one number, so the search field, the greeting and the rows share a left edge instead
+  /// of drifting a few pixels apart (user story 71).
+  static double gutter(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= wideAt ? 24 : 16;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }

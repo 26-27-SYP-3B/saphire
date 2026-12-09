@@ -409,17 +409,20 @@ void main() {
     addTearDown(player.dispose);
 
     await player.playCurrent();
+    expect(queue.history.map((entry) => entry.trackId), [8]);
 
-    // The first row: nothing before it, so the player does not claim a jump it did not do, and the
-    // song is not written to the history a second time.
+    // The first row: nothing before it, so the player does not claim a jump it did not do.
     expect(await player.previous(), isFalse);
     expect(fake.opened, ['$apiBaseUrl/api/music/8']);
     expect(queue.current?.trackId, 8);
-    expect(queue.history, isEmpty);
 
     expect(await player.next(), isTrue);
+    expect(queue.history.map((entry) => entry.trackId), [4, 8]);
+
     expect(await player.previous(), isTrue);
     expect(queue.current?.trackId, 8);
+    // Going back to the first song moves it in front of the one it left, without repeating it.
+    expect(queue.history.map((entry) => entry.trackId), [8, 4]);
     expect(fake.opened, ['$apiBaseUrl/api/music/8', '$apiBaseUrl/api/music/4', '$apiBaseUrl/api/music/8']);
   });
 

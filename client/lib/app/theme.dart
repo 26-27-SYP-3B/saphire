@@ -39,6 +39,12 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
   /// The terracotta used behind white text on a filled button. It is a little deeper than
   /// [accent] so the label clears AA contrast.
   final Color accentButton;
+
+  /// The colour of everything that can be pressed: buttons, icon buttons, chips, clickable
+  /// rows. It is deeper than [accent] so a small label still clears AA on the paper. Nothing
+  /// that is not pressable uses it, which is what makes "can I click this?" answerable by
+  /// colour alone (user story 69); a filled primary button keeps its accent fill and white
+  /// label, which reads as the pressed-stronger variant of the same colour.
   final Color accentText;
   final Color onAccent;
   final Color success;
@@ -160,6 +166,38 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
     );
   }
 }
+
+/// The ink of every pressable control: the accent colour, brighter while the pointer is on
+/// it, muted when it cannot be pressed. User story 69 asks that all pressable things share
+/// one colour and that hovering visibly changes them, so that rule lives here once instead
+/// of being repeated (and drifted apart) in each page.
+WidgetStateProperty<Color?> _actionInk(DreamTokens t) =>
+    WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.disabled)) {
+        return t.textMuted.withValues(alpha: 0.45);
+      }
+      if (states.contains(WidgetState.hovered) ||
+          states.contains(WidgetState.focused) ||
+          states.contains(WidgetState.pressed)) {
+        return t.accent;
+      }
+      return t.accentText;
+    });
+
+/// The wash under a hovered or pressed control. It is the same accent at low alpha, so a
+/// hover is visible on the paper and on a card without introducing a second colour.
+WidgetStateProperty<Color?> _actionWash(DreamTokens t) =>
+    WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.disabled)) return null;
+      if (states.contains(WidgetState.pressed)) {
+        return t.accentText.withValues(alpha: 0.16);
+      }
+      if (states.contains(WidgetState.hovered) ||
+          states.contains(WidgetState.focused)) {
+        return t.accentText.withValues(alpha: 0.10);
+      }
+      return null;
+    });
 
 ThemeData buildTheme([Brightness brightness = Brightness.light]) {
   final dark = brightness == Brightness.dark;
@@ -284,28 +322,42 @@ ThemeData buildTheme([Brightness brightness = Brightness.light]) {
         elevation: 0,
         shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ).copyWith(
+        // The fill is the strongest "press me" signal there is, so it keeps the accent; the
+        // hover is a light wash on top instead of a different fill, which would break the
+        // white label's contrast in one of the two themes.
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.pressed)) {
+            return Colors.white.withValues(alpha: 0.18);
+          }
+          if (states.contains(WidgetState.hovered)) {
+            return Colors.white.withValues(alpha: 0.10);
+          }
+          return null;
+        }),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: t.text,
         minimumSize: const Size(0, 44),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
         side: BorderSide(color: t.border),
         shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      ),
+      ).copyWith(foregroundColor: _actionInk(t), overlayColor: _actionWash(t)),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: t.accentText,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      ),
+      ).copyWith(foregroundColor: _actionInk(t), overlayColor: _actionWash(t)),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(foregroundColor: t.text),
+      style: ButtonStyle(
+        foregroundColor: _actionInk(t),
+        overlayColor: _actionWash(t),
+      ),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: t.bgRaised,
@@ -313,11 +365,12 @@ ThemeData buildTheme([Brightness brightness = Brightness.light]) {
       disabledColor: t.bgRaised,
       side: BorderSide(color: t.border),
       // A selected chip is filled with the accent, so its label has to flip to the on-accent
-      // ink; a flat label colour would leave dark text on terracotta in the light theme.
+      // ink; an unselected one is a pressable filter, so it carries the same action ink as
+      // every other control.
       labelStyle: TextStyle(
         color: WidgetStateColor.resolveWith(
           (states) =>
-              states.contains(WidgetState.selected) ? t.onAccent : t.text,
+              states.contains(WidgetState.selected) ? t.onAccent : t.accentText,
         ),
         fontWeight: FontWeight.w500,
       ),

@@ -1323,7 +1323,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             FilledButton.tonal(
               style: FilledButton.styleFrom(
                 backgroundColor: DreamTokens.of(context).bgRaised,
-                foregroundColor: DreamTokens.of(context).text,
+                foregroundColor: DreamTokens.of(context).accentText,
               ),
               onPressed: _busy ? null : _addSong,
               child: const Text('Hinzufügen'),

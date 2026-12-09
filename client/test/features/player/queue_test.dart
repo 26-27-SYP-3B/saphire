@@ -321,7 +321,9 @@ void main() {
 
   // Only a row the player really opened was played. Pointing at a row is not playing it, so a
   // record is written when the player moves on from a row, not when it becomes current.
-  test('a row is recorded only when the player moves on from it', () async {
+  // "Zuletzt gespielt" is written when a song starts: a song that is playing has been played,
+  // so the current row is the first entry instead of missing until the player moves on.
+  test('a row is recorded when the player opens it', () async {
     final fake = FakePlayer();
     addTearDown(fake.dispose);
     final queue = PlaybackQueue();
@@ -336,18 +338,27 @@ void main() {
     expect(queue.history, isEmpty);
 
     await player.playCurrent();
-    // The row the player is on was not played before, so it is not recorded twice.
-    expect(queue.history, isEmpty);
-
-    await player.next();
     expect(queue.history.map((entry) => entry.title), ['a']);
 
     await player.next();
     expect(queue.history.map((entry) => entry.title), ['b', 'a']);
 
-    // The last row: nothing to move on from, so nothing more is recorded.
+    // The last row: nothing follows it, so nothing more is recorded.
     expect(await player.next(), isFalse);
     expect(queue.history.length, 2);
+  });
+
+  // The same song played again is one entry, moved to the front: a history of presses would
+  // push everything else out and say less than a history of songs.
+  test('playing a song again moves it to the front instead of repeating it', () async {
+    final queue = PlaybackQueue();
+    queue.recordPlayed(const QueueEntry(position: 1, trackId: 8, title: 'a'));
+    queue.recordPlayed(const QueueEntry(position: 2, trackId: 4, title: 'b'));
+    expect(queue.history.map((entry) => entry.title), ['b', 'a']);
+
+    queue.recordPlayed(const QueueEntry(position: 1, trackId: 8, title: 'a'));
+    expect(queue.history.map((entry) => entry.title), ['a', 'b']);
+    expect(queue.history, hasLength(2));
   });
 
   // The same promise the server makes: positions stay 1..n with no gap.
@@ -890,9 +901,9 @@ void main() {
     expect(find.text('Füge Songs zur Warteschlange hinzu'), findsOneWidget);
   });
 
-  // "Zuletzt gespielt" is what this device played, newest first. Nothing was played before the
-  // first row was opened, so a row only appears there once the player moved on from it.
-  testWidgets('the history tab shows the row the player moved on from', (
+  // "Zuletzt gespielt" is what this device played, newest first. The row that was opened is in
+  // it straight away, and the row that follows it goes in front.
+  testWidgets('the history tab shows the row the player opened', (
     tester,
   ) async {
     final audio = FakePlayer();
@@ -914,16 +925,22 @@ void main() {
 
     await tester.tap(row(tester, 'Technogal.mp3'));
     await tester.pumpAndSettle();
-    // The row this device is at was not played before, so it is not in the history yet.
-    expect(wiring.queue.history, isEmpty);
+    // The song that was opened is what was played, so it is in the history at once.
+    expect(wiring.queue.history.map((entry) => entry.title), ['Technogal.mp3']);
 
+    // The song ends and the next row starts, so it is the newer entry.
     audio.complete();
     await tester.pumpAndSettle();
     expect(wiring.queue.current?.trackId, 4);
+    expect(wiring.queue.history.map((entry) => entry.title), [
+      'lied.wav',
+      'Technogal.mp3',
+    ]);
 
     await tester.tap(find.byTooltip('Zuletzt gespielt'));
     await tester.pumpAndSettle();
     expect(find.text('Technogal.mp3'), findsOneWidget);
+    expect(find.text('lied.wav'), findsWidgets);
   });
 
   // A song from this device can be in the history while the queue the page shows is the server's,

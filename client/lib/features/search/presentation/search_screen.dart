@@ -247,40 +247,50 @@ class _SearchScreenState extends State<SearchScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-            child: DreamCard(
-              radius: 16,
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DreamTitle('Suche'),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _search,
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    onChanged: (_) => setState(() => _showAllSongs = false),
-                    onSubmitted: (_) {
-                      final results = _results();
-                      if (results.isNotEmpty) _play(results.first);
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'Wonach suchst du?',
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: _search.text.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: 'Suche leeren',
-                              onPressed: () {
-                                _search.clear();
-                                setState(() {});
-                              },
-                              icon: const Icon(Icons.close, size: 18),
-                            ),
+            padding: EdgeInsets.fromLTRB(
+              AppShell.gutter(context),
+              16,
+              AppShell.gutter(context),
+              8,
+            ),
+            child: ConstrainedBox(
+              // A field is as wide as a field, not as wide as the window: at 1200 px a
+              // full-width search bar reads like a banner and is a long way to aim across.
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: DreamCard(
+                radius: 16,
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DreamTitle('Suche'),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _search,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() => _showAllSongs = false),
+                      onSubmitted: (_) {
+                        final results = _results();
+                        if (results.isNotEmpty) _play(results.first);
+                      },
+                      decoration: InputDecoration(
+                        hintText: 'Wonach suchst du?',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Suche leeren',
+                                onPressed: () {
+                                  _search.clear();
+                                  setState(() {});
+                                },
+                                icon: const Icon(Icons.close, size: 18),
+                              ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

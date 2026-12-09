@@ -846,11 +846,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       if (!_settings.localMode &&
                           MediaQuery.sizeOf(context).width >= 600)
                         FilledButton.tonal(
-                          // A tonal button reads as secondary; without its own colours the
+                          // A tonal button reads as secondary; without its own fill the
                           // filled-button theme would paint it in the same accent as Play.
+                          // Its label is the action ink like every other pressable thing.
                           style: FilledButton.styleFrom(
                             backgroundColor: t.bgRaised,
-                            foregroundColor: t.text,
+                            foregroundColor: t.accentText,
                           ),
                           onPressed: _loading || _picking || _uploading
                               ? null

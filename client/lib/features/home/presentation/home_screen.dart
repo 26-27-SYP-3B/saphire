@@ -7,8 +7,6 @@ import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
-import '../../../core/utils/pick_audio.dart';
-import '../../../shared/utils/snack.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
 import '../../../shared/widgets/dream.dart';
@@ -23,19 +21,7 @@ import '../../player/domain/player.dart';
 import '../../player/domain/queue.dart';
 import '../../playlists/data/playlist_repository.dart';
 import '../../playlists/domain/playlist.dart';
-import '../../upload/data/upload_repository.dart';
 import '../../upload/domain/track.dart';
-
-/// One file in the upload window: what it is, how far it got, what the server
-/// said about it. Every picked file keeps its own row, so the results do not mix.
-class _UploadFile {
-  _UploadFile(this.name);
-
-  final String name;
-  int percent = 0;
-  String? error;
-  Track? track;
-}
 
 /// The greeting follows the time of day.
 String greetingFor(DateTime now) {
@@ -44,34 +30,28 @@ String greetingFor(DateTime now) {
   return 'Guten Abend';
 }
 
-/// The home screen: the app on the left, the greeting and the rows on the right.
-/// Upload, playlists and the queue reach the server; the playlist rows below are the
-/// placeholders from the mock, because there is no data behind them until a playlist is
-/// opened on the Playlists page.
+/// The start page: a greeting that knows who is listening, what was played last, and the
+/// albums in the library. It is a place to resume listening, not a second library — adding
+/// songs belongs to the page that owns the library, so it is not repeated here.
 ///
 /// The search field is the one place this page shows real songs: the server has no search
 /// endpoint, so the page reads the library once and filters what it got. The bar at the
-/// bottom shows what the shared player is playing — this page does not own a player, it
-/// only puts a song into the queue the player reads.
+/// bottom shows what the shared player is playing — this page does not own a player, it only
+/// puts a song into the queue the player reads.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.repository,
-    required this.uploads,
     required this.library,
     required this.queues,
     required this.playlists,
     required this.session,
     required this.player,
-    this.pickAudio = pickAudioFiles,
-    this.pickLocal = pickLocalAudioFiles,
-    this.pickFolder = pickLocalFolder,
     this.settings,
     this.localLibrary,
   });
 
   final AuthRepository repository;
-  final UploadRepository uploads;
   final LibraryRepository library;
   final QueueRepository queues;
 
@@ -80,9 +60,6 @@ class HomeScreen extends StatefulWidget {
   final PlaylistRepository playlists;
   final SessionStore session;
   final QueuePlayer player;
-  final PickAudio pickAudio;
-  final PickLocalAudio pickLocal;
-  final PickLocalAudio pickFolder;
 
   /// Null in a test that does not care about local mode: the stores then stay in memory.
   final SettingsStore? settings;
@@ -93,7 +70,6 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final List<_UploadFile> _files = [];
   List<Track> _library = [];
   List<Playlist> _playlists = [];
   final TextEditingController _search = TextEditingController();
@@ -101,11 +77,9 @@ class _HomeScreenState extends State<HomeScreen> {
   late final SettingsStore _settings = widget.settings ?? SettingsStore();
   late final LocalLibrary _local = widget.localLibrary ?? LocalLibrary();
 
-  // The message from the session check. What a single file got is on its own row.
+  // The message from the session check.
   String? _note;
   User? _user;
-  // While the picker is open a second tap must not open it again.
-  bool _picking = false;
   // While a queue call is running the same tap must not start it again.
   bool _busy = false;
   StreamSubscription<void>? _changes;
@@ -114,7 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     // The player moves on its own when a song ends. Without a listener the bar would keep
-    // showing the song that just finished.
+    // showing the song that just finished and "Zuletzt gespielt" would miss it.
     _changes = widget.player.changes.listen((_) {
       if (mounted) setState(() {});
     });
@@ -166,129 +140,10 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final library = await widget.library.list();
       if (!mounted) return;
-      setState(() {
-        // A song uploaded while this read was in flight is in `_library` but not in the
-        // answer, because the answer was started before it existed. Keep it.
-        final known = {for (final track in library) track.id};
-        _library = [
-          ...library,
-          for (final track in _library)
-            if (!known.contains(track.id)) track,
-        ];
-      });
+      setState(() => _library = library);
     } on LibraryException catch (error) {
       if (mounted) setState(() => _note = error.message);
     }
-  }
-
-  Future<void> _upload() async {
-    if (_picking) return;
-
-    setState(() => _picking = true);
-    final List<PickedAudio>? picked;
-    try {
-      picked = await widget.pickAudio();
-    } finally {
-      if (mounted) setState(() => _picking = false);
-    }
-    if (picked == null) return;
-
-    for (final file in picked) {
-      final row = _UploadFile(file.name);
-      // The screen can be gone by the time the next file of a batch is answered.
-      if (!mounted) return;
-      setState(() => _files.add(row));
-
-      try {
-        final track = await widget.uploads.upload(
-          filename: file.name,
-          bytes: file.bytes,
-          // The percent is what Dio reports while this file is written; the server
-          // answers after it has read and checked it.
-          onProgress: (sent, total) {
-            if (mounted && total > 0) {
-              setState(() => row.percent = (sent * 100 / total).round());
-            }
-          },
-        );
-        if (mounted) {
-          setState(() {
-            row.track = track;
-            // The search filters the list that was read when the page opened; a song uploaded
-            // now has to be in it too, or the page hides what it just showed. A list read
-            // while the upload was in flight may already hold it.
-            if (!_library.any((entry) => entry.id == track.id)) {
-              _library.add(track);
-            }
-          });
-        }
-      } on UploadException catch (error) {
-        if (mounted) setState(() => row.error = error.message);
-      }
-    }
-  }
-
-  /// Adds picked files to the local library. Each file is checked on its own, so a
-  /// refused one says why and the rest still land in the library. `folder` takes a whole
-  /// directory instead of single files; a browser has no folders, so that path throws.
-  Future<void> _addLocal({bool folder = false}) async {
-    if (_picking) return;
-
-    setState(() => _picking = true);
-    final List<PickedLocal>? picked;
-    try {
-      picked = await (folder ? widget.pickFolder() : widget.pickLocal());
-    } on UnsupportedError catch (error) {
-      // A browser has no folders, so "try again" would never work there.
-      if (mounted) setState(() => _note = '${error.message}');
-      return;
-    } catch (_) {
-      // A refused folder is not a refused song, so no row can name it. On a phone the app has no
-      // storage access for most folders, and saying so beats "no songs in here"; picking one file
-      // at a time is what works there.
-      if (mounted) {
-        setState(
-          () => _note = folder
-              ? 'Dieser Ordner konnte nicht gelesen werden. Wähle die Songs stattdessen einzeln aus.'
-              : 'Die Dateien konnten nicht gelesen werden. Versuch es erneut.',
-        );
-      }
-      return;
-    } finally {
-      if (mounted) setState(() => _picking = false);
-    }
-    if (picked == null || !mounted) return;
-
-    if (picked.isEmpty) {
-      if (folder) {
-        setState(() => _note = 'In diesem Ordner sind keine Audiodateien.');
-      }
-      return;
-    }
-
-    // The tags are read in one background isolate for the whole pick, so the frame keeps
-    // moving while a folder of songs is parsed. The message names the file, so with a batch it
-    // is clear which one was refused.
-    final files = picked;
-    final answers = await _local.addAllAsync(files);
-    if (!mounted) return;
-    setState(() {
-      for (var index = 0; index < files.length; index++) {
-        final refused = answers[index];
-        if (refused != null) _note = '${files[index].name}: $refused';
-      }
-    });
-  }
-
-  /// The name the row shows: before the answer the picked name, after it the title
-  /// the server stored (base name only, see api-docs.md).
-  String _title(_UploadFile file) => file.track?.title ?? file.name;
-
-  /// What a row says about its own file: the progress, or what the server answered.
-  String _result(_UploadFile file) {
-    if (file.error != null) return file.error!;
-    if (file.track == null) return 'wird hochgeladen · ${file.percent} %';
-    return '${file.track!.uploadedBy} · ${_size(file.track!.size)}';
   }
 
   bool _matches(String title) {
@@ -330,6 +185,10 @@ class _HomeScreenState extends State<HomeScreen> {
         if (_matches(track.title)) track,
     ];
   }
+
+  /// What the player played, newest first. The queue keeps the list, so the home page and the
+  /// queue's history tab cannot disagree about the last song.
+  List<QueueEntry> _recent() => widget.player.queue.history;
 
   /// One action on the shared player at a time. The page rebuilds after every one of them:
   /// a player that is only paused does not report anything, so a page that rebuilt only on
@@ -379,16 +238,18 @@ class _HomeScreenState extends State<HomeScreen> {
     await widget.player.playLocal(track);
   });
 
-  /// Long-pressing a local card puts the song into the local queue. The queue in the bar
-  /// then plays the list in order, still without a server.
-  Future<void> _queueLocal(LocalTrack track) => _control(() async {
-    _local.addToQueue(track);
-    await widget.player.syncLocalQueue(_local.queue);
-    // Inside the closure: a busy page or a failed sync must not report a success.
-    if (mounted) {
-      showAppSnack(context, '${track.title} in die Warteschlange gelegt.');
-    }
-  });
+  /// A row of "Zuletzt gespielt" is a song the player already knows: a device file opens its
+  /// file, a server row asks the queue for that one song, exactly like a search result.
+  Future<void> _playRecent(QueueEntry entry) {
+    final local = entry.local;
+    if (local != null) return _playLocal(local);
+    return _control(() async {
+      widget.player.queue.fill(
+        await widget.queues.fill(QueueSource.track(entry.trackId)),
+      );
+      await widget.player.playCurrent();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -397,9 +258,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final results = _results();
     final localResults = _localResults();
     final albums = _albums();
+    final recent = _recent();
     // While something is typed the page is a result list: the same songs under their sections
     // would say the same thing twice.
     final searching = _search.text.trim().isNotEmpty;
+    // "Nothing here yet" is only true when the reads actually answered. A failed read already
+    // says what happened above, and calling that an empty page would blame the user for it.
+    final empty =
+        !searching &&
+        _note == null &&
+        recent.isEmpty &&
+        albums.isEmpty &&
+        _library.isEmpty &&
+        _local.tracks.isEmpty;
 
     return AppShell(
       selected: '/home',
@@ -416,7 +287,12 @@ class _HomeScreenState extends State<HomeScreen> {
           _topBar(),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              padding: EdgeInsets.fromLTRB(
+                AppShell.gutter(context),
+                8,
+                AppShell.gutter(context),
+                24,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -425,83 +301,37 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 16),
                     Text(_note!, style: TextStyle(color: scheme.error)),
                   ],
-                  if (results.isNotEmpty || localResults.isNotEmpty) ...[
+                  if (searching && results.isEmpty && localResults.isEmpty)
+                    _noResults()
+                  else if (searching) ...[
                     _section('Suchergebnisse'),
                     _row([
                       for (final entry in results) _songCard(entry),
                       for (final track in localResults) _localCard(track),
                     ]),
-                  ],
-                  if (!searching && albums.isNotEmpty) ...[
-                    _section('Deine Alben'),
-                    _row([
-                      for (final album in albums)
-                        _albumCard(album.album, album.artist, album.track),
-                    ]),
-                  ],
-                  if (!searching) ...[
-                    _section(
-                      'Lokale Songs',
-                      action: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Lokale Songs hinzufügen',
-                            onPressed: _picking ? null : _addLocal,
-                            icon: Icon(Icons.add, color: scheme.primary),
-                          ),
-                          IconButton(
-                            tooltip: 'Ordner auswählen',
-                            onPressed: _picking
-                                ? null
-                                : () => _addLocal(folder: true),
-                            icon: Icon(
-                              Icons.create_new_folder,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // A song on this device is found by the same field as one on the server, so
-                    // the search works on a phone without a server too.
-                    if (_local.tracks.isEmpty)
+                  ] else if (empty)
+                    _startEmptyState()
+                  else ...[
+                    // The thing a start page is for: what I listened to last, a tap away.
+                    _section('Zuletzt gespielte Songs'),
+                    if (recent.isEmpty)
                       Text(
-                        'Noch keine lokalen Songs.',
+                        'Noch nichts gespielt. Öffne einen Song, dann steht er hier.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
                       )
                     else
                       _row([
-                        for (final track in _local.tracks) _localCard(track),
+                        for (final entry in recent.take(12)) _recentCard(entry),
                       ]),
-                  ],
-                  // Local mode has no server to upload to, so only the songs on
-                  // this device are shown.
-                  if (!_settings.localMode) ...[
-                    _section(
-                      'Uploads',
-                      action: IconButton(
-                        tooltip: 'Datei auswählen',
-                        onPressed: _picking ? null : _upload,
-                        icon: Icon(Icons.add, color: scheme.primary),
-                      ),
-                    ),
-                    if (_files.isEmpty)
-                      Text(
-                        'Noch keine Uploads.',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      )
-                    else
+                    if (albums.isNotEmpty) ...[
+                      _section('Deine Alben'),
                       _row([
-                        for (final file in _files.where(
-                          (file) => _matches(_title(file)),
-                        ))
-                          _fileCard(file),
+                        for (final album in albums)
+                          _albumCard(album.album, album.artist, album.track),
                       ]),
+                    ],
                   ],
                 ],
               ),
@@ -512,16 +342,16 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// The header: search and the account. It starts at the same gutter as the page below it,
+  /// so the field, the greeting and every section share one left edge on both shapes.
   Widget _topBar() {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final name = _user?.username;
-    // The chevrons belong to the mock's wide frame and go nowhere; on a phone they would only
-    // press the search field that is worth more than they are.
-    final wide = MediaQuery.sizeOf(context).width >= AppShell.wideAt;
+    final gutter = AppShell.gutter(context);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, wide ? 24 : 16, 2),
+      padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 2),
       child: Row(
         children: [
           Expanded(
@@ -542,6 +372,11 @@ class _HomeScreenState extends State<HomeScreen> {
               },
               decoration: InputDecoration(
                 hintText: 'Was möchtest du wiedergeben?',
+                prefixIcon: Icon(
+                  Icons.search,
+                  size: 20,
+                  color: scheme.onSurfaceVariant,
+                ),
                 suffixIcon: _search.text.isEmpty
                     ? null
                     : IconButton(
@@ -555,7 +390,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          SizedBox(width: wide ? 12 : 8),
+          const SizedBox(width: 12),
           PopupMenuButton<String>(
             tooltip: 'Konto',
             offset: const Offset(0, 44),
@@ -583,6 +418,20 @@ class _HomeScreenState extends State<HomeScreen> {
               context.go('/login');
             },
             itemBuilder: (context) => [
+              // Who is listening belongs in the menu the name is missing from: the circle
+              // alone only says "an account", not which one.
+              PopupMenuItem<String>(
+                enabled: false,
+                height: 40,
+                child: Text(
+                  name ??
+                      (_settings.localMode ? 'Ohne Konto' : 'Nicht angemeldet'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const PopupMenuDivider(),
               const PopupMenuItem(
                 value: 'settings',
                 child: Text('Einstellungen'),
@@ -600,8 +449,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 const PopupMenuItem(value: 'logout', child: Text('Abmelden')),
             ],
             child: Container(
-              width: wide ? 36 : 32,
-              height: wide ? 36 : 32,
+              width: 40,
+              height: 40,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: DreamTokens.of(context).bgRaised,
@@ -609,7 +458,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 border: Border.all(color: DreamTokens.of(context).border),
               ),
               child: Text(
-                name == null ? '?' : name.substring(0, 1).toUpperCase(),
+                name == null || name.isEmpty
+                    ? '?'
+                    : name.substring(0, 1).toUpperCase(),
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: scheme.onSurface,
                 ),
@@ -624,21 +475,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _greeting() {
     final theme = Theme.of(context);
     final name = _user?.username;
+    // Without a server or an account there is nobody to name, and while the session check is
+    // still running the greeting must not guess: it is the plain greeting until the name is
+    // really known.
+    final text = name == null
+        ? greetingFor(DateTime.now())
+        : '${greetingFor(DateTime.now())}, $name';
 
-    return Text.rich(
-      TextSpan(
-        text: '${greetingFor(DateTime.now())}, ',
-        style: theme.textTheme.displayLarge,
-        children: [
-          TextSpan(
-            // The session check is still running on the first frames. Local mode has
-            // no account, so there is nobody to name.
-            text: _settings.localMode ? 'du' : (name ?? '…'),
-            style: TextStyle(color: theme.colorScheme.onSurface),
-          ),
-        ],
-      ),
-    );
+    return Text(text, style: theme.textTheme.displayLarge);
   }
 
   /// A section title, with the control that belongs to the section. A phone puts the control at
@@ -708,6 +552,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
+        hoverColor: t.bgHover,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -794,9 +639,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// A real library song: the same card as the placeholder rows, but it can be opened,
-  /// because a search result is something the user means to play. The line under the title
-  /// says where the row came from, so a real song can be told apart from a mock row.
+  /// A real library song: the same card as the other sections, but it can be opened,
+  /// because a search result is something the user means to play.
   Widget _songCard(Track entry) {
     return _card((
       title: entry.title,
@@ -806,8 +650,8 @@ class _HomeScreenState extends State<HomeScreen> {
     ), onTap: _busy ? null : () => _play(entry));
   }
 
-  /// One album from the loaded library. Tapping it starts its first song, so the row is a
-  /// real shortcut rather than a picture that does nothing.
+  /// One album from the loaded library. Tapping it opens the album in the library, so the row
+  /// is a real shortcut rather than a picture that does nothing.
   Widget _albumCard(String album, String artist, Track first) {
     return _card(
       (
@@ -824,79 +668,82 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// A song the player played before: a tap puts it back on. A device file says so under the
+  /// title, because its play does not go through the server.
+  Widget _recentCard(QueueEntry entry) {
+    final local = entry.local != null;
+    final artist = entry.artist.trim().isEmpty
+        ? unknownArtist
+        : entry.artist.trim();
+
+    return _card((
+      title: entry.title,
+      meta: local ? '$artist · Lokal' : artist,
+      icon: Icons.audiotrack,
+      cover: entry.cover,
+    ), onTap: _busy ? null : () => _playRecent(entry));
+  }
+
   /// A local song: the same card as a library song, but the line under the title says it
   /// comes from this device and not from the server.
   Widget _localCard(LocalTrack track) {
-    return Semantics(
-      hint: 'Lange drücken für die Warteschlange.',
-      child: _card(
-        (
-          title: track.title,
-          meta: '${displayArtist(track.toTrack())} · Lokal',
-          icon: Icons.audiotrack,
-          cover: track.cover,
+    return _card((
+      title: track.title,
+      meta: '${displayArtist(track.toTrack())} · Lokal',
+      icon: Icons.audiotrack,
+      cover: track.cover,
+    ), onTap: _busy ? null : () => _playLocal(track));
+  }
+
+  /// A search that found nothing says which list it looked in, so an empty page is not
+  /// mistaken for a broken one.
+  Widget _noResults() {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Text(
+        'Nichts gefunden. Die Suche schaut in die Bibliothek und in die Songs auf diesem Gerät.',
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
         ),
-        onTap: _busy ? null : () => _playLocal(track),
-        onLongPress: _busy ? null : () => _queueLocal(track),
       ),
     );
   }
 
-  /// One picked file: its name and the answer for this file only, so the results
-  /// of a batch do not mix into one message.
-  Widget _fileCard(_UploadFile file) {
+  /// The very first start, with nothing to play and nothing to show. A production app says
+  /// what to do instead of leaving four empty sections on the screen.
+  Widget _startEmptyState() {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final failed = file.error != null;
+    final local = _settings.localMode;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: DreamTokens.of(context).surface,
-        // A refused file is marked as refused, so the row can be told apart.
-        border: Border.all(
-          color: failed ? scheme.error : DreamTokens.of(context).border,
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+    return Padding(
+      padding: const EdgeInsets.only(top: 32),
+      child: DreamCard(
+        padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              failed ? Icons.error : Icons.audio_file,
-              color: failed ? scheme.error : scheme.primary,
-            ),
-            const Spacer(),
             Text(
-              _title(file),
-              style: theme.textTheme.titleMedium,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              'Hier ist noch nichts.',
+              style: theme.textTheme.headlineMedium,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
-              _result(file),
+              local
+                  ? 'Songs, die du auf diesem Gerät hinzufügst, erscheinen hier und in der Bibliothek.'
+                  : 'Lade deine erste Datei hoch oder füge Songs von diesem Gerät hinzu — danach zeigt diese Seite, was du zuletzt gehört hast.',
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
             ),
-            // The bar is only for a file that is still on its way.
-            if (!failed && file.track == null) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: file.percent / 100, minHeight: 3),
-            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () => context.go('/library'),
+              child: Text(local ? 'Zur Bibliothek' : 'Songs hinzufügen'),
+            ),
           ],
         ),
       ),
     );
-  }
-
-  String _size(int bytes) {
-    return bytes >= 1000000
-        ? '${(bytes / 1000000).toStringAsFixed(1)} MB'
-        : '${(bytes / 1000).round()} kB';
   }
 }

@@ -165,7 +165,6 @@ class QueuePlayer {
   /// bytes when it came from a browser. This is the whole local mode — no server, no
   /// queue, just the player and the file.
   Future<void> playLocal(LocalTrack track) async {
-    _leave(null);
     _local
       ..clear()
       ..add(track);
@@ -183,7 +182,6 @@ class QueuePlayer {
       );
     }
 
-    _leave(null);
     _local
       ..clear()
       ..addAll(tracks);
@@ -230,6 +228,9 @@ class QueuePlayer {
     );
     _changes.add(null);
     await player.play();
+    // Recorded only now: a file that could not be opened or started is not a song that was
+    // played, so it stays out of "Zuletzt gespielt".
+    _recordPlayed(QueueEntry.fromLocal(_localIndex + 1, track));
   }
 
   /// Moves on to the next song of the local list that can actually be opened. A file that
@@ -327,7 +328,6 @@ class QueuePlayer {
       final at = _local.indexOf(track);
       if (at < 0) return false;
 
-      _leave(row);
       _localIndex = at;
 
       // The mirror and the list the player plays name the same row, so the page points at the
@@ -349,25 +349,15 @@ class QueuePlayer {
 
     if (row.position < 1 || row.position > queue.length) return false;
 
-    _leave(row);
     queue.index = row.position - 1;
     await playCurrent();
     return true;
   }
 
-  /// What the player leaves behind when it moves to another song. Only a song that was really
-  /// opened belongs to "Zuletzt gespielt", and the song the player stays on was not played
-  /// before, so the row it moves to is not recorded twice.
-  void _leave(QueueEntry? next) {
-    final local = localCurrent;
-    final left =
-        queue.current ??
-        (local == null ? null : QueueEntry.fromLocal(_localIndex + 1, local));
-    if (left == null) return;
-    if (next != null && identical(next, left)) return;
-
-    queue.recordPlayed(left);
-  }
+  /// Records the song the player just opened as the newest entry of "Zuletzt gespielt".
+  /// It is written when a song starts, not when it is left: a song that is playing has been
+  /// played, and a page that only records what was left would never show the current one.
+  void _recordPlayed(QueueEntry entry) => queue.recordPlayed(entry);
 
   Future<void> playCurrent() async {
     // Nothing is current until a player starts one. A queue that was just filled plays
@@ -415,6 +405,9 @@ class QueuePlayer {
         headers: token == null ? const {} : {'Authorization': 'Bearer $token'},
       );
       await player.play();
+      // The server row opened, so it is what was played last; a row that failed above never
+      // reaches this line and stays out of the history.
+      _recordPlayed(entry);
     } catch (error) {
       // The song never opened, so it must not stay current: the bar would name it and the play
       // button would retry the same broken file.
@@ -436,8 +429,6 @@ class QueuePlayer {
   /// the page can say so instead of waiting for a song that is not there. Pressing next
   /// at the end ends playback: there is nothing left to play.
   Future<bool> next() async {
-    _leave(null);
-
     // A local list is its own queue. Nothing is stored for it, but it moves the same way.
     // Only a list that is at a song owns playback; an index of -1 means the local list
     // already ended and a server queue may be what plays next.
@@ -515,15 +506,8 @@ class QueuePlayer {
     // no song to leave, so the button must not make one current.
     if (localCurrent == null && queue.current == null) return false;
 
-    // The check comes first: a press that does nothing must not write the song to the history a
-    // second time.
+    // A press at the first row is not a move, so the page must not claim one.
     if ((_localIndex >= 0 ? _localIndex : queue.index) <= 0) return false;
-
-    // The song being left is taken before the list moves, and recorded only when the move worked:
-    // a song that could not be opened leaves the same song playing, and must not be written twice.
-    final left = _localIndex >= 0
-        ? QueueEntry.fromLocal(_localIndex + 1, _local[_localIndex])
-        : queue.current;
 
     if (_localIndex >= 0) {
       final from = _localIndex;
@@ -539,7 +523,6 @@ class QueuePlayer {
         return false;
       }
 
-      if (left != null) queue.recordPlayed(left);
       _changes.add(null);
       return true;
     }
@@ -556,7 +539,6 @@ class QueuePlayer {
       return false;
     }
 
-    if (left != null) queue.recordPlayed(left);
     _changes.add(null);
     return true;
   }
@@ -589,8 +571,8 @@ class QueuePlayer {
 
   Future<void> _onCompleted() async {
     // Repeat-one is the whole answer to the end of the song: the same source is already open,
-    // so it is restarted rather than opened again. It is checked before the history write, so an
-    // hour of a repeated song does not push every other song out of "Zuletzt gespielt".
+    // so it is restarted rather than opened again. Nothing is recorded here, so an hour of a
+    // repeated song stays one entry in "Zuletzt gespielt" instead of pushing the rest out.
     if (repeatOne) {
       try {
         await player.seek(Duration.zero);
@@ -601,10 +583,6 @@ class QueuePlayer {
       _changes.add(null);
       return;
     }
-
-    // The song that just ended is what was played, so it belongs to the history before the
-    // player moves on.
-    _leave(null);
 
     // Same rule as the next button: a local list only owns playback while a song of it is
     // current. Otherwise the server queue is what moves on. A file that cannot be read is

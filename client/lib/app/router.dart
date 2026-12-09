@@ -135,7 +135,6 @@ GoRouter buildRouter({
         // built for this page.
         builder: (context, state) => HomeScreen(
           repository: auth,
-          uploads: uploads,
           library: library,
           queues: queues,
           playlists: playlists,
