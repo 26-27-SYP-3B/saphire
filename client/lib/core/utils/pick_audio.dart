@@ -17,7 +17,7 @@ Future<List<PickedAudio>?> pickAudioFiles() async {
   if (picked.isEmpty) return null;
 
   // shortcut: the whole file is held in memory. Upgrade: stream from the path on
-  // the platforms that give one, so a 500 MiB song is not read twice.
+  // the platforms that give one, so a large song is not read twice.
   return [for (final file in picked) (name: file.name, bytes: await file.readAsBytes())];
 }
 
