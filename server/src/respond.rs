@@ -121,10 +121,13 @@ pub fn rate_limited(message: &str, retry_after: u64) -> Response<Body> {
 }
 
 /// A successful delete. There is no body, so the content type must not be set: a 204 that
-/// claims one is what a client has to read as "nothing to parse".
+/// claims one is what a client has to read as "nothing to parse". It still carries the two
+/// headers every answer carries, so a 204 is not the one place the rule is missing.
 pub fn no_content() -> Response<Body> {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
         .body(Body::empty())
         .expect("a response with only a status")
 }

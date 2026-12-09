@@ -419,8 +419,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 return;
               }
               if (value != 'logout') return;
-              // There is no logout endpoint yet (api-docs.md, Upcoming), so
-              // dropping the token here is the whole logout on this side.
+              // The repository drops the token here and revokes it on the server, so the session
+              // cannot be used after this page is gone.
               widget.repository.logout();
               context.go('/login');
             },

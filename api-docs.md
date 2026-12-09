@@ -190,6 +190,34 @@ CREATE TABLE IF NOT EXISTS stream_session (
 )
 ```
 
+### `POST /api/logout`
+
+Ends the session the token was created for, so a token that leaked out of a
+client stops working. The client drops its copy either way; without this call
+the server would keep accepting it for the rest of its 24 h.
+
+```
+POST /api/logout
+Authorization: Bearer <token>
+```
+
+No body. A session that is ended answers `204 No Content` with no body at all.
+
+**Responses**
+
+| Status | When | Example body |
+|---|---|---|
+| `204 No Content` | Session deleted | *(empty)* |
+| `401 Unauthorized` | Missing `Authorization: Bearer` header | `{"error": "authorization header with a Bearer token is missing"}` |
+| `401 Unauthorized` | Unknown or expired token, or a token that was already logged out | `{"error": "session is not valid or expired"}` |
+| `429 Too Many Requests` | Session rate limit reached (the same bucket as `GET /api/session`) | `{"error": "too many requests from this address, try again later"}` |
+| `500 Internal Server Error` | Database failure | `{"error": "could not end session"}` |
+
+The stream token is a separate secret and the session row does not name it: the
+client drops it together with the session, and an audio URL that already leaked
+keeps working until its row expires. Other devices of the same account keep
+their own sessions — a logout ends one session, not every one.
+
 ### `POST /api/music/upload`
 
 Uploads one song into the music library. **Only a logged-in user may upload**;
@@ -652,10 +680,6 @@ Empties the queue. `204 No Content`, no body. The songs stay in the library.
 
 Planned, in rough order:
 
-- `POST /api/logout` — delete the session row for the presented token and
-  answer `204 No Content`. Same `Authorization: Bearer` rule as
-  `GET /api/session`; a client that keeps the token after logout should be
-  refused with the same 401 message as an expired session.
 - Reordering inside a playlist or a queue — move a song to another position
   (`PUT /api/playlists/{id}/songs/{position}` with a `target`), which is what a client
   that lets a user drag a song needs. Shuffle and repeat are not here: they are a device

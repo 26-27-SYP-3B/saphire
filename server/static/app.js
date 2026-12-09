@@ -263,7 +263,17 @@ function showApp() {
   renderAll();
 }
 
+// Ends the session on the server before the token is dropped here, so a token that leaked out
+// of this browser stops working instead of living on for the rest of its 24 h. Best effort: a
+// browser that is offline still logs out, and the token expires on its own.
+function revokeSession() {
+  const token = state.session?.token;
+  if (!token) return;
+  fetch("/api/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+}
+
 function logout(message = "", { resetRoute = false } = {}) {
+  revokeSession();
   playbackGeneration += 1;
   playlistGeneration += 1;
   sessionGeneration += 1;
