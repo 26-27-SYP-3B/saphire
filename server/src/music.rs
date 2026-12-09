@@ -23,6 +23,10 @@ use crate::{clock, db, hex, metadata, pathvalue, ratelimit, respond, respond::Fa
 /// covers a long lossless song and keeps a mistake from turning into gigabytes of RAM.
 pub const MAX_UPLOAD_BYTES: usize = 100 << 20;
 
+/// How much the multipart framing may add on top of the file limit: boundary lines and part
+/// headers. A file of exactly `MAX_UPLOAD_BYTES` must still be accepted.
+pub const UPLOAD_FRAMING_SLACK: u64 = 64 << 10;
+
 /// How much of an upload the sniffer reads. Enough for every signature and a tag header, and
 /// small enough that it costs nothing to keep while the rest goes to disk.
 pub const MAX_SNIFF_PREFIX: usize = 64 << 10;
@@ -632,11 +636,9 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         .get("content-length")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
+        && length > MAX_UPLOAD_BYTES as u64 + UPLOAD_FRAMING_SLACK
     {
-        let framing = MAX_SNIFF_PREFIX as u64;
-        if length > MAX_UPLOAD_BYTES as u64 + framing {
-            return respond::error(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB");
-        }
+        return respond::error(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB");
     }
 
     // One upload at a time: a song is read while it arrives, and the decode afterwards needs
