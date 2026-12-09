@@ -64,6 +64,33 @@ async fn the_page_answers_its_own_files_and_refuses_what_is_not_there() {
     }
 }
 
+// Two headers the page needs for reasons the API does not have: a song URL carries a stream
+// token, which must not travel on as a referrer, and the page changes data, so it must not be
+// clickable through a frame on another site.
+#[tokio::test]
+async fn the_page_keeps_its_token_out_of_referrers_and_out_of_frames() {
+    let mut test = common::setup().await;
+    let dir = tempfile::TempDir::new().expect("the test page folder");
+    page(&mut test, &dir);
+
+    for path in ["/", "/static/", "/static/app.js"] {
+        let reply = common::get(&test, path, "").await;
+        assert_eq!(reply.status, StatusCode::OK, "GET {path} -> {} ({})", reply.status, reply.body);
+        assert_eq!(
+            common::header(&reply, "referrer-policy"),
+            "no-referrer",
+            "GET {path} without a referrer policy: {:?}",
+            reply.headers
+        );
+        assert_eq!(
+            common::header(&reply, "x-frame-options"),
+            "DENY",
+            "GET {path} without a frame policy: {:?}",
+            reply.headers
+        );
+    }
+}
+
 // The index file is the folder, so the page keeps one address: a link in the HTML must not
 // quietly point at a redirect.
 #[tokio::test]

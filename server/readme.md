@@ -82,14 +82,24 @@ new source is one branch in `queueSongIDs`. Starting a playlist means filling th
 from it; the plain queue feature later is the same endpoints with another source. What a
 device is currently playing is not stored on the server, because that is device state.
 
-## Development frontend
+## Frontend
 
-Run the server from `server/` and open <http://localhost:8080/> (it forwards to
-`/static/`) — `src/main.rs` serves a plain HTML page (`static/`) for calling these
-endpoints from a browser: register, login, session check, upload, list, stream. It
-prints the status code, the elapsed time, `Retry-After`, and the same request as a
-`curl` command; for the stream it shows which chunks arrived and when. Nothing on the
-page checks the fields first (the file picker is filtered to the accepted extensions),
-so what shows is what the server answered. The page is served under its own prefix so
-an API route keeps the answers documented in `api-docs.md`, and the path is relative to
-the folder the server is started from.
+Run the server from `server/` and open <http://localhost:8080/> — `src/main.rs` serves
+the web client in `static/`, a complete app (library, playlists, queue, player) with no
+build step. It is served at the root and under `/static/`, so an API path keeps the
+answers documented in `api-docs.md`; the path is relative to the folder the server is
+started from.
+
+The page answers `Referrer-Policy: no-referrer` (a song URL carries a stream token) and
+`X-Frame-Options: DENY` (its buttons change data). Every JSON answer carries
+`Cache-Control: no-store`, because playlists, the queue and the account belong to one
+caller.
+
+## Deployment
+
+The server speaks plain HTTP: passwords and session tokens are protected by bcrypt and
+hashed tokens, not by the transport. Before it is reachable beyond a trusted network,
+put it behind a TLS reverse proxy and name that proxy in `SAPHIRE_TRUSTED_PROXY` — that
+is also what makes per-client rate limiting work behind one. See `server/.env.template`
+for the details, including why a published Docker port shares one address for every
+client.

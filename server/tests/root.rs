@@ -54,3 +54,34 @@ async fn an_answer_without_a_handler_keeps_the_documented_shape() {
         );
     }
 }
+
+// A JSON answer belongs to the caller it was made for. A shared cache that kept it could hand
+// one person's playlists or queue to the next, so no API answer may be stored.
+#[tokio::test]
+async fn an_api_answer_is_not_cacheable() {
+    let test = common::setup().await;
+
+    let reply = common::post(
+        &test,
+        "/api/register",
+        r#"{"username": "cacheuser", "password": "geheim123"}"#,
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "register -> {} ({})", reply.status, reply.body);
+    assert_eq!(
+        common::header(&reply, "cache-control"),
+        "no-store",
+        "a JSON answer without no-store: {:?}",
+        reply.headers
+    );
+
+    let reply = common::get(&test, "/api/session", "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "session without a token -> {} ({})", reply.status, reply.body);
+    assert_eq!(
+        common::header(&reply, "cache-control"),
+        "no-store",
+        "an error answer without no-store: {:?}",
+        reply.headers
+    );
+}

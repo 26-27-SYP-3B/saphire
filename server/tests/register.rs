@@ -135,15 +135,16 @@ fn a_peer_key_is_the_address_without_the_port() {
     }
 }
 
-// A public client could otherwise send a fresh X-Forwarded-For on every request and never meet
-// a limit. Only a proxy on this machine or the local network may name the caller.
+// A client could otherwise send a fresh X-Forwarded-For on every request and never meet a
+// limit. Only this machine is trusted by default: a LAN client, and in Docker every client
+// behind the published port, also has a private address, so "private" cannot mean "proxy".
 #[test]
-fn x_forwarded_for_is_only_read_from_a_local_peer() {
+fn x_forwarded_for_is_only_read_from_a_trusted_peer() {
     use axum::body::Body;
     use axum::extract::{ConnectInfo, Request};
     use std::net::SocketAddr;
 
-    let key = |peer: &str, forwarded: &str| {
+    let request = |peer: &str, forwarded: &str| {
         let mut request = Request::builder()
             .uri("/")
             .header("x-forwarded-for", forwarded)
@@ -152,18 +153,57 @@ fn x_forwarded_for_is_only_read_from_a_local_peer() {
         request
             .extensions_mut()
             .insert(ConnectInfo(peer.parse::<SocketAddr>().expect("the peer is a socket address")));
-        ratelimit::client_ip(&request)
+        request
     };
+    let key = |peer: &str, forwarded: &str| ratelimit::client_ip(&request(peer, forwarded));
 
     assert_eq!(key("127.0.0.1:5000", "10.0.0.7"), "10.0.0.7");
-    assert_eq!(key("10.1.2.3:5000", "10.0.0.7, 10.0.0.8"), "10.0.0.7");
-    assert_eq!(key("[fd00::1]:5000", "10.0.0.7"), "10.0.0.7");
-    assert_eq!(key("[fe80::1]:5000", "10.0.0.7"), "10.0.0.7");
+    assert_eq!(key("[::1]:5000", "10.0.0.7"), "10.0.0.7");
     assert_eq!(key("[::ffff:127.0.0.1]:5000", "10.0.0.7"), "10.0.0.7");
 
-    // A client on the internet cannot choose its bucket.
+    // A private peer is a client like any other unless the operator named it.
+    assert_eq!(key("10.1.2.3:5000", "10.0.0.7, 10.0.0.8"), "10.1.2.3");
+    assert_eq!(key("[fd00::1]:5000", "10.0.0.7"), "fd00::1");
+    assert_eq!(key("[fe80::1]:5000", "10.0.0.7"), "fe80::1");
+
+    // A client on the internet cannot choose its bucket either.
     assert_eq!(key("8.8.8.8:5000", "10.0.0.7"), "8.8.8.8");
     assert_eq!(key("[2001:db8::1]:5000", "10.0.0.7"), "2001:db8::1");
+}
+
+// The one way a real proxy can hand the caller through: it is named in the environment, and
+// then — and only then — its header decides the bucket.
+#[test]
+fn a_configured_proxy_may_name_the_caller() {
+    use axum::body::Body;
+    use axum::extract::{ConnectInfo, Request};
+    use std::net::SocketAddr;
+
+    let key = |peer: &str, forwarded: &str, trusted: &[std::net::IpAddr]| {
+        let mut request = Request::builder()
+            .uri("/")
+            .header("x-forwarded-for", forwarded)
+            .body(Body::empty())
+            .expect("build the request");
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(peer.parse::<SocketAddr>().expect("the peer is a socket address")));
+        ratelimit::client_ip_with(&request, trusted)
+    };
+
+    let trusted = ["10.1.2.3".parse().expect("an address")];
+    assert_eq!(key("10.1.2.3:5000", "203.0.113.5", &trusted), "203.0.113.5");
+    assert_eq!(key("[fd00::99]:5000", "203.0.113.5", &trusted), "fd00::99");
+}
+
+// A typo in the list must not widen the trust: it is dropped, not guessed at.
+#[test]
+fn the_proxy_list_keeps_only_addresses() {
+    let parsed = ratelimit::parse_trusted_proxies(" 10.1.2.3 , ::ffff:10.9.9.9 , nope ,, ");
+    assert_eq!(parsed, vec![
+        "10.1.2.3".parse::<std::net::IpAddr>().expect("an address"),
+        "::ffff:10.9.9.9".parse::<std::net::IpAddr>().expect("an address"),
+    ]);
 }
 
 #[tokio::test]

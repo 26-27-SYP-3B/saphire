@@ -65,8 +65,16 @@ impl fmt::Display for Failure {
 
 /// Every answer that is JSON goes through here, so the content type and
 /// `X-Content-Type-Options` are never forgotten.
+///
+/// `no-store` because an API answer belongs to the caller: playlists, the queue and the
+/// account are one person's, and a shared cache that kept them could hand one caller another's
+/// list. The library happens to be shared today; the rule is still about who asked.
 pub fn json<T: Serialize>(status: StatusCode, value: &T) -> Response<Body> {
-    build(status, &[("content-type", "application/json")], &serde_json::to_vec(value).unwrap_or_default())
+    build(
+        status,
+        &[("content-type", "application/json"), ("cache-control", "no-store")],
+        &serde_json::to_vec(value).unwrap_or_default(),
+    )
 }
 
 /// An answer whose body is not JSON — the streamed file of a song. `X-Content-Type-Options`

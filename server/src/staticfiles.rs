@@ -82,6 +82,12 @@ pub async fn handle(State(state): State<StaticState>, req: Request) -> Response 
             // load instead of a stale copy. The font and logo are small enough for this to be
             // the simpler rule.
             ("cache-control", "no-cache"),
+            // A song in the browser is fetched as /api/music/{id}?token=…; the token in that
+            // URL must not travel on to another site as a referrer.
+            ("referrer-policy", "no-referrer"),
+            // The page has buttons that change data (delete a playlist, clear the queue), so it
+            // must not be clickable through a frame on someone else's site.
+            ("x-frame-options", "DENY"),
         ],
         Body::from(bytes),
     )
