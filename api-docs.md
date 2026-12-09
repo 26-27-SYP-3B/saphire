@@ -271,9 +271,11 @@ curl -X POST localhost:8080/api/music/upload \
 **Notes**
 
 - Authentication is checked before the body is read, so an anonymous caller
-  cannot make the server read 100 MiB it would throw away. One upload is handled at
-  a time: the body is held in memory, so parallel uploads would add up to more
-  memory than one file.
+  cannot make the server read 100 MiB it would throw away.
+- The file is written to the library folder while its bytes arrive, not collected
+  first: the request never holds a whole song in memory, only the first 64 KiB the
+  sniffer reads. One upload is handled at a time, and the file is read back once
+  for the tags and the waveform; a refused upload leaves no file behind.
 - A body that ends early (the client went away) answers `400`, not `413`: only a
   body that really passed the limit is too large.
 - The other endpoints read at most 4 KiB and give a client 10 seconds to send it;
