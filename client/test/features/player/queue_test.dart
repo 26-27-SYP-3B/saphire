@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saphire_client/core/config/api_config.dart';
 import 'package:saphire_client/core/storage/session_store.dart';
 import 'package:saphire_client/features/library/data/local_library.dart';
+import 'package:saphire_client/features/library/domain/local_track.dart';
 import 'package:saphire_client/features/player/data/queue_repository.dart';
 import 'package:saphire_client/features/player/domain/player.dart';
 import 'package:saphire_client/features/player/domain/queue.dart';
@@ -359,6 +360,33 @@ void main() {
     queue.recordPlayed(const QueueEntry(position: 1, trackId: 8, title: 'a'));
     expect(queue.history.map((entry) => entry.title), ['a', 'b']);
     expect(queue.history, hasLength(2));
+  });
+
+  // A device row has no id, so its path names it; a browser pick has no path either, and the
+  // library allows two picks with the same file name, so only the same song object counts.
+  test('the history tells device songs apart by path and by the song itself', () {
+    final queue = PlaybackQueue();
+    final a = LocalTrack(title: 'a.mp3', path: 'C:/musik/a.mp3');
+    final aAgain = LocalTrack(title: 'a.mp3', path: 'C:/musik/a.mp3');
+    final pick = LocalTrack(title: 'song.mp3');
+    final otherPick = LocalTrack(title: 'song.mp3');
+
+    queue.recordPlayed(QueueEntry.fromLocal(1, a));
+    queue.recordPlayed(QueueEntry.fromLocal(2, pick));
+    // Playing the file at the same path again moves it in front instead of duplicating it.
+    queue.recordPlayed(QueueEntry.fromLocal(1, aAgain));
+    expect(queue.history.map((entry) => entry.local?.path), [
+      'C:/musik/a.mp3',
+      null,
+    ]);
+    expect(queue.history, hasLength(2));
+
+    // A second pick of a different file that happens to have the same name is another song.
+    queue.recordPlayed(QueueEntry.fromLocal(2, otherPick));
+    expect(queue.history, hasLength(3));
+    expect(queue.history[0].local, same(otherPick));
+    // ... and the first pick is still the older entry, not replaced by its namesake.
+    expect(queue.history[2].local, same(pick));
   });
 
   // The same promise the server makes: positions stay 1..n with no gap.

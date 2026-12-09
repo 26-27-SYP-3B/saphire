@@ -466,11 +466,13 @@ void main() {
     await player.next();
     expect(player.localTitle, 'c.mp3');
 
-    final history = player.queue.history.length;
+    final history = [...player.queue.history];
     expect(await player.previous(), isFalse);
     expect(player.localTitle, 'c.mp3');
     expect(player.failure, contains('nicht gefunden'));
-    expect(player.queue.history, hasLength(history));
+    // The same entries in the same order: a second write of the same song would replace one
+    // and keep the length, so the objects are compared, not the count.
+    expect(player.queue.history, orderedEquals(history));
   });
 
   // A progress bar can be dragged to its end, and a player asked past the end throws, so the jump

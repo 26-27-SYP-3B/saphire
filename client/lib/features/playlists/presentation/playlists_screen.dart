@@ -1039,6 +1039,11 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                 if (phone)
                   IconButton.filled(
                     tooltip: 'Playlist erstellen',
+                    // Filled means it sits on the accent fill, so the icon takes the
+                    // on-accent ink instead of the theme's action ink.
+                    style: IconButton.styleFrom(
+                      foregroundColor: DreamTokens.of(context).onAccent,
+                    ),
                     onPressed: _busy ? null : _createSheet,
                     icon: const Icon(Icons.add),
                   )
@@ -1324,6 +1329,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
               style: FilledButton.styleFrom(
                 backgroundColor: DreamTokens.of(context).bgRaised,
                 foregroundColor: DreamTokens.of(context).accentText,
+                overlayColor: DreamTokens.of(context).text.withValues(alpha: 0.08),
               ),
               onPressed: _busy ? null : _addSong,
               child: const Text('Hinzufügen'),

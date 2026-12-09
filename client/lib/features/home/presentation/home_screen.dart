@@ -80,6 +80,9 @@ class _HomeScreenState extends State<HomeScreen> {
   // The message from the session check.
   String? _note;
   User? _user;
+  // True while the library is on its way. A page that is still reading must not claim that
+  // there is nothing to show, so the first-start card waits for the answer.
+  bool _loadingLibrary = false;
   // While a queue call is running the same tap must not start it again.
   bool _busy = false;
   StreamSubscription<void>? _changes;
@@ -137,12 +140,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadLibrary() async {
+    setState(() => _loadingLibrary = true);
     try {
       final library = await widget.library.list();
       if (!mounted) return;
       setState(() => _library = library);
     } on LibraryException catch (error) {
       if (mounted) setState(() => _note = error.message);
+    } finally {
+      if (mounted) setState(() => _loadingLibrary = false);
     }
   }
 
@@ -267,6 +273,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final empty =
         !searching &&
         _note == null &&
+        !_loadingLibrary &&
         recent.isEmpty &&
         albums.isEmpty &&
         _library.isEmpty &&
@@ -538,7 +545,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _card(
     ({String title, String meta, IconData icon, Uint8List? cover}) item, {
     VoidCallback? onTap,
-    VoidCallback? onLongPress,
     IconData overlayIcon = Icons.play_arrow_rounded,
   }) {
     final theme = Theme.of(context);
@@ -551,7 +557,6 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: EdgeInsets.zero,
       child: InkWell(
         onTap: onTap,
-        onLongPress: onLongPress,
         hoverColor: t.bgHover,
         child: Padding(
           padding: const EdgeInsets.all(12),

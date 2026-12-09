@@ -196,8 +196,9 @@ class PlaybackQueue {
     if (history.length > historyLimit) history.removeLast();
   }
 
-  /// Whether two rows name the same song. A server row is its id; a device row has no id, so
-  /// its path names it, and a browser pick without a path falls back to its title.
+  /// Whether two rows name the same song. A server row is its id. A device row has no id, so
+  /// its path names it. A browser pick has neither: the library allows two picks with the same
+  /// file name, so only the same object is the same song there.
   static bool _sameSong(QueueEntry left, QueueEntry right) {
     if (left.trackId >= 0 && right.trackId >= 0) {
       return left.trackId == right.trackId;
@@ -205,7 +206,8 @@ class PlaybackQueue {
     final a = left.local;
     final b = right.local;
     if (a == null || b == null) return false;
-    return (a.path ?? a.title) == (b.path ?? b.title);
+    if (a.path != null && b.path != null) return a.path == b.path;
+    return identical(a, b);
   }
 
   /// Moves one 1-based slot to another and renumbers what is in between, the same way a

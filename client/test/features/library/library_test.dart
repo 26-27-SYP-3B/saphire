@@ -313,6 +313,20 @@ void main() {
     expect(find.text('3 Songs'), findsOneWidget);
   });
 
+  // A filled icon button sits on the accent fill, so its icon has to be the on-accent ink.
+  // The theme paints every icon button with the action ink, which would be terracotta on
+  // terracotta here, so the button carries its own colour and this guards that it stays.
+  testWidgets('the filled play button paints its icon on its fill', (tester) async {
+    await openLibrary(tester, size: const Size(700, 900));
+
+    final icon = find.descendant(
+      of: find.byTooltip('Alle Songs abspielen'),
+      matching: find.byIcon(Icons.play_arrow),
+    );
+    expect(icon, findsOneWidget);
+    expect(IconTheme.of(tester.element(icon)).color, DreamTokens.light.onAccent);
+  });
+
   testWidgets('an empty library says so and offers an upload', (tester) async {
     await openLibrary(tester, libraryBody: []);
 

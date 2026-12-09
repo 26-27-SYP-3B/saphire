@@ -135,6 +135,20 @@ Future<void> createPlaylist(WidgetTester tester, String name) async {
 }
 
 void main() {
+  // The phone header's create button is an IconButton.filled on the accent fill; its icon has
+  // to take the on-accent ink, not the theme's action ink.
+  testWidgets('the filled create button paints its icon on its fill', (tester) async {
+    await openPlaylists(tester, size: const Size(500, 900));
+
+    final icon = find.descendant(
+      of: find.byTooltip('Playlist erstellen'),
+      matching: find.byIcon(Icons.add),
+    );
+    expect(icon, findsOneWidget);
+    expect(IconTheme.of(tester.element(icon)).color, DreamTokens.light.onAccent);
+  });
+
+
   test('reads a playlist answer', () async {
     final repository = PlaylistRepository(Dio()..httpClientAdapter = StubAdapter(201, playlistAnswer), loggedIn());
 

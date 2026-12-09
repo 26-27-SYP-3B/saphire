@@ -128,8 +128,8 @@ void main() {
   ) async {
     await openHome(tester);
 
-    expect(find.textContaining('Guten'), findsOneWidget);
-    expect(find.textContaining('lukas'), findsWidgets);
+    // The greeting names the account: the whole line, not just a name somewhere on the page.
+    expect(find.text('${greetingFor(DateTime.now())}, lukas'), findsOneWidget);
   });
 
   // User story 70: without a server there is no account, so there is nobody to name. The
@@ -577,7 +577,7 @@ void main() {
     final audio = FakePlayer();
     audio.openError = 'das Audioobjekt ist geschlossen';
     addTearDown(audio.dispose);
-    await openHome(
+    final wiring = await openHome(
       tester,
       library: StubAdapter(200, libraryAnswer),
       queues: StubAdapter(200, twoSongQueue),
@@ -593,6 +593,8 @@ void main() {
       find.textContaining('Das Lied konnte nicht gespielt werden'),
       findsOneWidget,
     );
+    // A song that never played is not in "Zuletzt gespielt"; only a real open records it.
+    expect(wiring.queue.history, isEmpty);
   });
 
   // An auto-advance has no tap behind it, so the player reports its failure itself and the

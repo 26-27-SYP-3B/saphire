@@ -220,17 +220,23 @@ class QueuePlayer {
       throw PlaybackException('Die Datei wurde nicht gefunden: ${track.title}');
     }
 
+    // The slot is read before the two awaits: a shortcut or a page could move the list on
+    // while the file is opening, and the history would then store another row's position.
+    final position = _localIndex + 1;
+
     failure = null;
     await player.open(
       path != null
           ? Uri.file(path).toString()
           : Uri.dataFromBytes(bytes!, mimeType: 'audio/mpeg').toString(),
     );
-    _changes.add(null);
     await player.play();
     // Recorded only now: a file that could not be opened or started is not a song that was
     // played, so it stays out of "Zuletzt gespielt".
-    _recordPlayed(QueueEntry.fromLocal(_localIndex + 1, track));
+    _recordPlayed(QueueEntry.fromLocal(position, track));
+    // Reported after the write, and only once: a listener that redraws on this event has to
+    // see the new entry in "Zuletzt gespielt", not the state from before it.
+    _changes.add(null);
   }
 
   /// Moves on to the next song of the local list that can actually be opened. A file that

@@ -167,34 +167,33 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
   }
 }
 
-/// The ink of every pressable control: the accent colour, brighter while the pointer is on
-/// it, muted when it cannot be pressed. User story 69 asks that all pressable things share
-/// one colour and that hovering visibly changes them, so that rule lives here once instead
-/// of being repeated (and drifted apart) in each page.
+/// The ink of every pressable control: the accent colour while it can be pressed, muted when
+/// it cannot. User story 69 asks that all pressable things share one colour, so that rule
+/// lives here once instead of being repeated (and drifted apart) in each page.
+///
+/// The colour does not change on hover. The brighter [DreamTokens.accent] looks livelier but
+/// only reaches 2.96:1 on the paper, so a hovered label would become harder to read exactly
+/// when the pointer is on it; the hover signal is [_actionWash] instead.
 WidgetStateProperty<Color?> _actionInk(DreamTokens t) =>
     WidgetStateProperty.resolveWith((states) {
       if (states.contains(WidgetState.disabled)) {
         return t.textMuted.withValues(alpha: 0.45);
       }
-      if (states.contains(WidgetState.hovered) ||
-          states.contains(WidgetState.focused) ||
-          states.contains(WidgetState.pressed)) {
-        return t.accent;
-      }
       return t.accentText;
     });
 
 /// The wash under a hovered or pressed control. It is the same accent at low alpha, so a
-/// hover is visible on the paper and on a card without introducing a second colour.
+/// hover is visible on the paper and on a card without introducing a second colour, and it
+/// leaves the label's contrast alone.
 WidgetStateProperty<Color?> _actionWash(DreamTokens t) =>
     WidgetStateProperty.resolveWith((states) {
       if (states.contains(WidgetState.disabled)) return null;
       if (states.contains(WidgetState.pressed)) {
-        return t.accentText.withValues(alpha: 0.16);
+        return t.accentText.withValues(alpha: 0.20);
       }
       if (states.contains(WidgetState.hovered) ||
           states.contains(WidgetState.focused)) {
-        return t.accentText.withValues(alpha: 0.10);
+        return t.accentText.withValues(alpha: 0.12);
       }
       return null;
     });
@@ -323,15 +322,15 @@ ThemeData buildTheme([Brightness brightness = Brightness.light]) {
         shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ).copyWith(
-        // The fill is the strongest "press me" signal there is, so it keeps the accent; the
-        // hover is a light wash on top instead of a different fill, which would break the
-        // white label's contrast in one of the two themes.
+        // The fill is the strongest "press me" signal there is, so it keeps the accent. The
+        // hover wash is black, not white: the label is white, so darkening the fill raises
+        // its contrast (4.5:1 to about 5.4:1) where a light wash would lower it.
         overlayColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.pressed)) {
-            return Colors.white.withValues(alpha: 0.18);
+            return Colors.black.withValues(alpha: 0.18);
           }
           if (states.contains(WidgetState.hovered)) {
-            return Colors.white.withValues(alpha: 0.10);
+            return Colors.black.withValues(alpha: 0.10);
           }
           return null;
         }),

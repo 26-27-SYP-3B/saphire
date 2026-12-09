@@ -829,6 +829,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         else
                           IconButton.filled(
                             tooltip: 'Alle Songs abspielen',
+                            // A filled icon button sits on the accent fill, so its icon is the
+                            // on-accent ink; the theme's action ink would be terracotta on
+                            // terracotta. The widget's own style wins over the theme.
+                            style: IconButton.styleFrom(
+                              foregroundColor: t.onAccent,
+                            ),
                             onPressed: rows.isEmpty || _busy
                                 ? null
                                 : () => _playAll(),
@@ -852,6 +858,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           style: FilledButton.styleFrom(
                             backgroundColor: t.bgRaised,
                             foregroundColor: t.accentText,
+                            // The filled theme washes the accent fill black on hover; on this
+                            // raised fill that is invisible, so the button carries the ink wash.
+                            overlayColor: t.text.withValues(alpha: 0.08),
                           ),
                           onPressed: _loading || _picking || _uploading
                               ? null

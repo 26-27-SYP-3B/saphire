@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -40,23 +42,44 @@ void main() {
         }
       });
 
-      test('hovering a control changes it visibly', () {
+      test('hovering a control changes it without dimming the label', () {
         for (final style in [
           theme.iconButtonTheme.style!,
           theme.textButtonTheme.style!,
           theme.outlinedButtonTheme.style!,
         ]) {
-          // A different ink ...
-          expect(
-            style.foregroundColor!.resolve({WidgetState.hovered}),
-            isNot(action),
-          );
-          // ... and a wash under it, which is what makes the change readable on a phone-sized
-          // icon and not only on a big button.
+          // The ink stays the readable action colour in every enabled state: a brighter
+          // accent on hover would drop the label to 2.96:1 on the paper.
+          for (final states in [
+            <WidgetState>{},
+            {WidgetState.hovered},
+            {WidgetState.pressed},
+            {WidgetState.focused},
+          ]) {
+            expect(style.foregroundColor!.resolve(states), action);
+          }
+          // The wash is the visible part of a hover, for both states.
           expect(style.overlayColor!.resolve({WidgetState.hovered}), isNotNull);
           expect(
             style.overlayColor!.resolve({WidgetState.hovered}),
             isNot(style.overlayColor!.resolve({})),
+          );
+          expect(style.overlayColor!.resolve({WidgetState.pressed}), isNotNull);
+        }
+      });
+
+      test('the action colour is readable on every surface it sits on', () {
+        // The labels of TextButton and OutlinedButton are 15 px, so AA wants 4.5:1.
+        for (final surface in [
+          tokens.bg,
+          tokens.bgSubtle,
+          tokens.bgRaised,
+          tokens.surface,
+        ]) {
+          expect(
+            _contrast(action, surface),
+            greaterThanOrEqualTo(4.5),
+            reason: 'action ink on $surface',
           );
         }
       });
@@ -74,6 +97,41 @@ void main() {
         expect(style.backgroundColor!.resolve({}), tokens.accentButton);
         expect(style.foregroundColor!.resolve({}), tokens.onAccent);
       });
+
+      test('the filled button label stays readable while it is hovered', () {
+        final style = theme.filledButtonTheme.style!;
+        final fill = style.backgroundColor!.resolve({})!;
+        final hovered = Color.alphaBlend(
+          style.overlayColor!.resolve({WidgetState.hovered})!,
+          fill,
+        );
+
+        expect(_contrast(tokens.onAccent, fill), greaterThanOrEqualTo(4.5));
+        // A wash that lightens the fill would lower the white label's contrast, so the hover
+        // must not make the label harder to read than the resting state.
+        expect(
+          _contrast(tokens.onAccent, hovered),
+          greaterThanOrEqualTo(_contrast(tokens.onAccent, fill)),
+        );
+      });
     });
   }
+}
+
+/// WCAG relative luminance, used to keep the action colour readable.
+double _luminance(Color color) {
+  double channel(double value) => value <= 0.03928
+      ? value / 12.92
+      : math.pow((value + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * channel(color.r) +
+      0.7152 * channel(color.g) +
+      0.0722 * channel(color.b);
+}
+
+double _contrast(Color a, Color b) {
+  final first = _luminance(a);
+  final second = _luminance(b);
+  final lighter = first > second ? first : second;
+  final darker = first > second ? second : first;
+  return (lighter + 0.05) / (darker + 0.05);
 }
