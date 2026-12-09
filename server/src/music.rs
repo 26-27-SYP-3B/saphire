@@ -442,6 +442,37 @@ struct ReceivedUpload {
     data: Bytes,
 }
 
+/// A file that is only worth keeping once its row is stored. Every refusal after the bytes
+/// arrived — a full account, an unusable name, a failed insert — drops this value, and the
+/// folder does not collect files nothing points at.
+struct PendingFile {
+    path: std::path::PathBuf,
+    keep: bool,
+}
+
+impl PendingFile {
+    fn new(path: std::path::PathBuf) -> Self {
+        Self { path, keep: false }
+    }
+
+    /// The row was stored, so the file belongs to the library now.
+    fn keep(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        if self.keep {
+            return;
+        }
+        // `drop` cannot await, and `tokio::spawn` would leave the removal to a task that may not
+        // run before a shutdown. The file is local and already closed, so one unlink is a
+        // microsecond — cheaper than a file that stays behind.
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// A refused upload: the status and the documented message.
 struct Refusal(StatusCode, String);
 
@@ -632,6 +663,8 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         Ok(Err(refusal)) => return refusal.answer(),
         Err(_) => return respond::error(StatusCode::REQUEST_TIMEOUT, "the upload took too long"),
     };
+    // From here on the file exists: a refusal removes it again, unless a row is stored for it.
+    let file = PendingFile::new(upload.path.clone());
 
     // What this account and the whole library already store, in one read and before anything is
     // written, so a full account or a full disk is refused without leaving a file behind.
@@ -706,7 +739,6 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
     // was written while it arrived, so only the row is left. If the insert fails, the file is
     // removed again so nothing is left half-saved.
     let stored = upload.stored_name.clone();
-    let target = upload.path.clone();
 
     let mut track = Track {
         id: 0,
@@ -734,13 +766,13 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
     .await;
 
     match saved {
-        Ok(saved) => respond::json(StatusCode::CREATED, &saved),
-        Err(err) => {
-            // The file was written before the row, so a failed insert leaves a file nothing
-            // points at; removing it keeps the library folder and the table in agreement.
-            let _ = tokio::fs::remove_file(&target).await;
-            respond::answer(&err, "could not save the upload")
+        Ok(saved) => {
+            // The row is stored, so the file is the library's; the guard must not remove it.
+            file.keep();
+            respond::json(StatusCode::CREATED, &saved)
         }
+        // A failed insert leaves a file nothing points at; the guard removes it.
+        Err(err) => respond::answer(&err, "could not save the upload"),
     }
 }
 

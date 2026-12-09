@@ -636,6 +636,32 @@ async fn a_path_that_is_not_utf8_answers_the_json_shape() {
     }
 }
 
+// A refused upload must not leave anything in the library folder: the bytes are written while
+// they arrive, so every refusal after that point has to remove the file again.
+#[tokio::test]
+async fn a_refused_upload_leaves_no_file_in_the_library() {
+    let test = common::setup().await;
+    let token = common::token(&test, "lukas", "valid-password").await;
+
+    let refusals = [
+        ("not audio", "song.mp3", b"<html>hello</html>".to_vec(), "file"),
+        ("empty", "empty.mp3", Vec::new(), "file"),
+        ("wrong field", "song.flac", common::not_audio(), "upload"),
+    ];
+
+    for (name, file, content, field) in refusals {
+        let reply = common::upload(&test, &token, field, file, &content).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{name} -> {} ({})", reply.status, reply.body);
+    }
+
+    // The folder is what the answer promised: nothing was kept.
+    let left: Vec<_> = std::fs::read_dir(&test.library)
+        .expect("read the library folder")
+        .map(|entry| entry.expect("a folder entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "a refused upload left files behind: {left:?}");
+}
+
 #[tokio::test]
 async fn upload_is_rate_limited_per_address() {
     // A wide refill window on purpose: with a one second window the tokens between two requests
