@@ -1,7 +1,6 @@
 use axum::body::Body;
 use http_body_util::{BodyExt, Limited};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
 
 pub const MAX_BODY_BYTES: usize = 4 << 10;
 
@@ -35,14 +34,21 @@ pub async fn read_object<T: DeserializeOwned>(body: Body, expected: &str) -> Res
         Err(_) => return Err(one_object(expected)),
     };
 
-    let mut deserializer = serde_json::Deserializer::from_str(text);
     // One object, not one value: a struct can also be written as a JSON array, and that form is
     // accepted by the parser while the documentation promises an object. Anything that reads
     // the request before this server does (a proxy, a WAF) may see a different shape than the
-    // server does, so the shape is pinned here.
-    let value = match serde_json::Value::deserialize(&mut deserializer) {
-        Ok(value) if value.is_object() => value,
-        _ => return Err(one_object(expected)),
+    // server does. The shape is pinned from the text and not from a `Value`: a `Value` is a map,
+    // so two keys with the same name silently collapse to the last one, while the struct rejects
+    // the duplicate. A WAF that keeps the first key would then act on another value than this
+    // server.
+    if !text.trim_start().starts_with('{') {
+        return Err(one_object(expected));
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    let value = match T::deserialize(&mut deserializer) {
+        Ok(value) => value,
+        Err(_) => return Err(one_object(expected)),
     };
 
     // Anything after the object is a separate answer, so the caller knows the body held more
@@ -53,7 +59,7 @@ pub async fn read_object<T: DeserializeOwned>(body: Body, expected: &str) -> Res
         return Err("body must contain exactly one JSON object".to_string());
     }
 
-    serde_json::from_value(value).map_err(|_| one_object(expected))
+    Ok(value)
 }
 
 fn one_object(expected: &str) -> String {

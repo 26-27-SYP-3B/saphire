@@ -35,6 +35,10 @@ pub enum Failure {
     PositionNotThere { container: &'static str, position: i64 },
     PlaylistFull,
     QueueFull,
+    /// The upload would pass the account's own storage cap.
+    QuotaAccount,
+    /// The upload would pass the whole library's cap.
+    QuotaServer,
     /// A queue source the server does not know. The handler names it before resolving the
     /// source, so the same wording is seen from either place.
     QueueSource,
@@ -57,6 +61,14 @@ impl fmt::Display for Failure {
             }
             Failure::PlaylistFull => write!(f, "a playlist holds at most {} songs", playlist::MAX_SONGS),
             Failure::QueueFull => write!(f, "the queue holds at most {} songs", queue::MAX_ENTRIES),
+            Failure::QuotaAccount => write!(
+                f,
+                "this account's library is full: deleting a song is not possible yet, so an admin has to free space"
+            ),
+            Failure::QuotaServer => write!(
+                f,
+                "the server's library is full: an admin has to free space before more songs can be uploaded"
+            ),
             Failure::QueueSource => write!(f, "{}", queue::source_message()),
             Failure::Db(text) => write!(f, "{text}"),
         }
@@ -157,6 +169,7 @@ pub fn answer(err: &Failure, db_message: &str) -> Response<Body> {
         Failure::Unique => StatusCode::CONFLICT,
         Failure::PlaylistNotYours | Failure::SongNotInLibrary | Failure::PositionNotThere { .. } => StatusCode::NOT_FOUND,
         Failure::PlaylistFull | Failure::QueueFull | Failure::QueueSource => StatusCode::BAD_REQUEST,
+        Failure::QuotaAccount | Failure::QuotaServer => StatusCode::INSUFFICIENT_STORAGE,
     };
 
     // The wording comes from `Display`, so the answer and the log line cannot disagree about

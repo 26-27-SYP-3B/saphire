@@ -263,7 +263,7 @@ curl -X POST localhost:8080/api/music/upload \
 | `401 Unauthorized` | Unknown or expired token | `{"error": "session is not valid or expired"}` |
 | `400 Bad Request` | Not `multipart/form-data`, no file, the field is not named `file`, an empty file, a name with no usable characters, a file without an extension whose bytes say nothing (`{"error": "the uploaded file has no extension that says what it is"}`), or content that is not audio | `{"error": "the uploaded file is not audio, its content reads as application/zip"}` |
 | `413 Payload Too Large` | Upload larger than 100 MiB | `{"error": "upload is larger than 100 MiB"}` |
-| `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). Nothing was written. | `{"error": "this account's library is full: deleting a song is not possible yet, so an admin has to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
+| `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). The check and the insert share one transaction, so two uploads cannot both pass it; the file is removed again. | `{"error": "this account's library is full: deleting a song is not possible yet, so an admin has to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
 | `408 Request Timeout` | The body did not arrive within 5 minutes | `{"error": "the upload took too long"}` |
 | `429 Too Many Requests` | Upload rate limit reached (3 requests per IP, refilling 1 token every 30 s — its own bucket). Includes a `Retry-After` header (seconds until the next token, at most the 30 s refill window). | `{"error": "too many uploads from this address, try again later"}` |
 | `500 Internal Server Error` | Writing the file or inserting the row failed | `{"error": "could not save the file"}` |
@@ -273,15 +273,18 @@ curl -X POST localhost:8080/api/music/upload \
 - Authentication is checked before the body is read, so an anonymous caller
   cannot make the server read 100 MiB it would throw away.
 - The file is written to the library folder while its bytes arrive, not collected
-  first: the request never holds a whole song in memory, only the first 64 KiB the
-  sniffer reads. One upload is handled at a time, and the file is read back once
-  for the tags and the waveform; a refused upload leaves no file behind.
+  first: no copy of the whole song is held while it uploads, and the multipart
+  layer itself is capped, so a body that never contains its boundary cannot grow
+  without end. One upload is handled at a time (a second one waits up to 30 s, then
+  answers `429`). Afterwards the stored file is read back once for the tags and the
+  waveform; a refused upload leaves no file behind.
 - A body that ends early (the client went away) answers `400`, not `413`: only a
   body that really passed the limit is too large.
 - The other endpoints read at most 4 KiB and give a client 10 seconds to send it;
   a body that is only being kept open is refused instead of holding a task.
-- The file is written before the row is inserted; if the insert fails, the file
-  is removed again, so a library entry never points at a missing file.
+- The file is written before the row is inserted; if the insert fails or the
+  library is full, the file is removed again, so a library entry never points at a
+  missing file and a refused upload leaves nothing behind.
 - `stored_name` is what the file is called inside the library folder; `GET /api/music`
   sends it back, and `GET /api/music/{id}` names it in `Content-Disposition`.
 - `artist`, `album`, `genre`, `year` and `duration_ms` are what the file says about itself
@@ -396,7 +399,8 @@ the normal Bearer token.
 | `Content-Type` | the type stored for that song (`audio/mpeg`, `audio/wav`, …) |
 | `Content-Length` | the bytes that are actually sent — the whole file, or the requested range |
 | `Accept-Ranges` | `bytes` |
-| `Content-Disposition` | `inline; filename="<stored_name>"`, the name the file has inside the library folder |
+| `Content-Disposition` | `inline; filename="<stored_name>"` for an audio type, `attachment; …` for anything stored as `application/octet-stream` — a file the server did not recognize as audio is handed over as a download, never opened in place |
+| `Cache-Control` | `private` — the URL carries the stream token, so a shared cache must not keep the answer |
 | `Content-Range` | `bytes <from>-<to>/<size>`, on a `206` only |
 | `X-Content-Type-Options` | `nosniff`, like every other answer from this server |
 

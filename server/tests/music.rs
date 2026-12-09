@@ -634,6 +634,17 @@ async fn a_path_that_is_not_utf8_answers_the_json_shape() {
             reply.body
         );
     }
+
+    // The two-value route (id + position) answers the same way; it uses its own extractor.
+    let path = "/api/playlists/1/songs/%FF";
+    let reply = common::delete(&test, path, &token).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "DELETE {path} -> {} ({})", reply.status, reply.body);
+    assert_eq!(
+        common::json(&reply.body)["error"].as_str(),
+        Some("the path value must be valid UTF-8"),
+        "DELETE {path} answered {:?}",
+        reply.body
+    );
 }
 
 // A refused upload must not leave anything in the library folder: the bytes are written while
@@ -660,6 +671,55 @@ async fn a_refused_upload_leaves_no_file_in_the_library() {
         .map(|entry| entry.expect("a folder entry").file_name())
         .collect();
     assert!(left.is_empty(), "a refused upload left files behind: {left:?}");
+}
+
+// A refusal that only happens after the file was written has to remove it as well: the name is
+// cleaned after the bytes are stored, and a name of only spaces leaves no title. This is the
+// path the guard exists for — the earlier refusals happen before or inside the write.
+#[tokio::test]
+async fn a_refusal_after_the_file_was_written_removes_it() {
+    let test = common::setup().await;
+    let token = common::token(&test, "lukas", "valid-password").await;
+
+    // Valid audio, so the bytes pass; the name cleans to nothing, which the handler refuses
+    // only after the file exists.
+    let reply = common::upload(&test, &token, "file", "   ", &common::tiny_wav()).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "blank name -> {} ({})", reply.status, reply.body);
+    assert_eq!(
+        common::json(&reply.body)["error"].as_str(),
+        Some("the uploaded file has no usable name"),
+        "blank name answered {:?}",
+        reply.body
+    );
+
+    let left: Vec<_> = std::fs::read_dir(&test.library)
+        .expect("read the library folder")
+        .map(|entry| entry.expect("a folder entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "the refused upload left files behind: {left:?}");
+}
+
+// Both caps are answered with a 507 and a sentence that says what to do; the test is here
+// because reaching them through the API would need four gigabytes.
+#[tokio::test]
+async fn a_full_library_is_answered_as_the_docs_say() {
+    for (failure, message) in [
+        (
+            saphire_server::respond::Failure::QuotaAccount,
+            "this account's library is full: deleting a song is not possible yet, so an admin has to free space",
+        ),
+        (
+            saphire_server::respond::Failure::QuotaServer,
+            "the server's library is full: an admin has to free space before more songs can be uploaded",
+        ),
+    ] {
+        let reply = saphire_server::respond::answer(&failure, "");
+        assert_eq!(reply.status(), StatusCode::INSUFFICIENT_STORAGE, "quota answer -> {}", reply.status());
+
+        let body = reply.into_body().collect().await.expect("read the body").to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(message), "quota answer body: {body}");
+    }
 }
 
 #[tokio::test]

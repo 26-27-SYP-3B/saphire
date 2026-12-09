@@ -16,11 +16,11 @@ use tokio_rusqlite::rusqlite;
 
 use crate::{clock, db, hex, metadata, pathvalue, ratelimit, respond, respond::Failure, sanitize, session, state::AppState};
 
-/// Upload limits. The body limit covers the multipart framing plus the file: a single song
-/// must not be able to fill the memory or the disk.
+/// The largest file one upload may store. It is the file's size, not the body's: the framing
+/// around it has its own allowance ([`UPLOAD_FRAMING_SLACK`]).
 ///
-/// The body is read into memory, so this number is also the memory one upload costs. 100 MiB
-/// covers a long lossless song and keeps a mistake from turning into gigabytes of RAM.
+/// The bytes go to disk while they arrive, so this is not the memory an upload costs. 100 MiB
+/// covers a long lossless song; the quotas below keep many of them from filling the disk.
 pub const MAX_UPLOAD_BYTES: usize = 100 << 20;
 
 /// How much the multipart framing may add on top of the file limit: boundary lines and part
@@ -42,6 +42,9 @@ pub const MAX_LIBRARY_BYTES: i64 = 4 << 30;
 pub const MAX_LIBRARY_TOTAL_BYTES: i64 = 20 << 30;
 
 static UPLOAD_SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_UPLOADS));
+
+/// How long a request may wait for the one upload slot before it is asked to retry.
+pub const UPLOAD_SLOT_WAIT_SECONDS: u64 = 30;
 
 /// How long an upload may take to arrive. A 100 MiB song on a slow line needs minutes, but a
 /// connection that is only kept open must not live forever.
@@ -502,6 +505,11 @@ async fn receive_upload(
     let field = match multipart.next_field().await {
         Ok(Some(field)) => field,
         Ok(None) => return Err(refused(StatusCode::BAD_REQUEST, "no file was uploaded")),
+        // The multipart layer's own limit: the body passed the documented size while the parts
+        // were being read.
+        Err(multer::Error::StreamSizeExceeded { .. }) | Err(multer::Error::FieldSizeExceeded { .. }) => {
+            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB"))
+        }
         Err(_) => return Err(refused(StatusCode::BAD_REQUEST, "the upload could not be read")),
     };
 
@@ -582,6 +590,9 @@ async fn write_field(
 
     while let Some(chunk) = match field.chunk().await {
         Ok(chunk) => chunk,
+        Err(multer::Error::StreamSizeExceeded { .. }) | Err(multer::Error::FieldSizeExceeded { .. }) => {
+            return Err(refused(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB"))
+        }
         Err(_) => return Err(refused(StatusCode::BAD_REQUEST, "the upload could not be read")),
     } {
         *size += chunk.len();
@@ -649,12 +660,37 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
 
     // One upload at a time: a song is read while it arrives, and the decode afterwards needs
     // its memory too, so two at once would double what the process needs for no gain.
-    let _slot = match UPLOAD_SLOTS.acquire().await {
-        Ok(slot) => slot,
-        Err(_) => return respond::error(StatusCode::INTERNAL_SERVER_ERROR, "could not start the upload"),
+    let _slot = match tokio::time::timeout(
+        std::time::Duration::from_secs(UPLOAD_SLOT_WAIT_SECONDS),
+        UPLOAD_SLOTS.acquire(),
+    )
+    .await
+    {
+        Ok(Ok(slot)) => slot,
+        // One upload runs at a time. A request that cannot even get in line says so and asks for
+        // a retry instead of holding a connection (and its unread body) for minutes.
+        Ok(Err(_)) => return respond::error(StatusCode::INTERNAL_SERVER_ERROR, "could not start the upload"),
+        Err(_) => {
+            return respond::error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "another upload is in progress, try again shortly",
+            )
+        }
     };
 
-    let mut multipart = multer::Multipart::new(req.into_body().into_data_stream(), boundary);
+    // The multipart layer gets the same limit as the file: without it, a body that never contains
+    // the boundary would be buffered and re-scanned without end while it arrives. The request
+    // deadline alone does not stop that from eating the memory of a hundred and more seconds.
+    let constraints = multer::Constraints::new().size_limit(
+        multer::SizeLimit::new()
+            .whole_stream(MAX_UPLOAD_BYTES as u64 + UPLOAD_FRAMING_SLACK)
+            .per_field(MAX_UPLOAD_BYTES as u64),
+    );
+    let mut multipart = multer::Multipart::with_constraints(
+        req.into_body().into_data_stream(),
+        boundary,
+        constraints,
+    );
 
     // The whole upload is one deadline: a file that arrives too slowly is refused instead of
     // holding this slot forever.
@@ -672,37 +708,11 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         Err(_) => return respond::error(StatusCode::REQUEST_TIMEOUT, "the upload took too long"),
     };
 
-    // What this account and the whole library already store, in one read and before anything is
-    // written, so a full account or a full disk is refused without leaving a file behind.
-    let uploader_id = uploader.id;
+    // The quotas are checked in the same database call as the insert (see below), so two uploads
+    // cannot both read the old sizes and both pass. The file was already written while it
+    // arrived; the guard removes it again when the answer is 507.
     let data = upload.data.clone();
     let file_name = upload.file_name.clone();
-    let (used, total): (i64, i64) = match db::call(&state.db, move |conn| {
-        conn.query_row(
-            "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN size END), 0), COALESCE(SUM(size), 0) FROM track",
-            (uploader_id,),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(db::failure)
-    })
-    .await
-    {
-        Ok(sizes) => sizes,
-        Err(err) => return respond::answer(&err, "could not check the quota"),
-    };
-    let size = upload.size as i64;
-    if used + size > MAX_LIBRARY_BYTES {
-        return respond::error(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "this account's library is full: deleting a song is not possible yet, so an admin has to free space",
-        );
-    }
-    if total + size > MAX_LIBRARY_TOTAL_BYTES {
-        return respond::error(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "the server's library is full: an admin has to free space before more songs can be uploaded",
-        );
-    }
 
     let media_type = upload.media_type.clone();
 
@@ -766,7 +776,24 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
     // The row is written through `db::call`, so the id the insert fills in comes back with the
     // row; the answer is the row that was actually stored.
     let saved = db::call(&state.db, move |conn| {
-        insert(conn, &mut track)?;
+        // One transaction: reading the sizes and inserting the row cannot be split by another
+        // upload, so the caps hold even without the one-upload-at-a-time slot in front of them.
+        let tx = conn.transaction().map_err(db::failure)?;
+        let (used, total): (i64, i64) = tx
+            .query_row(
+                "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN size END), 0), COALESCE(SUM(size), 0) FROM track",
+                (track.user_id,),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(db::failure)?;
+        if used + track.size > MAX_LIBRARY_BYTES {
+            return Err(Failure::QuotaAccount);
+        }
+        if total + track.size > MAX_LIBRARY_TOTAL_BYTES {
+            return Err(Failure::QuotaServer);
+        }
+        insert(&tx, &mut track)?;
+        tx.commit().map_err(db::failure)?;
         Ok(track)
     })
     .await;

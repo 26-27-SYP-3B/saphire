@@ -36,9 +36,12 @@ pub async fn middleware(req: Request, next: Next) -> Response {
     // redirect answers carry it from `respond`; this layer is what covers the ones the router
     // answers without a handler — a wrong method and a path no endpoint owns — and the
     // preflight, which is answered here.
-    response
-        .headers_mut()
-        .insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    //
+    // `Vary` is set before the origin is looked at, because the decision below depends on the
+    // Origin even when no grant is given: a cache that kept the "no grant" answer could hand it
+    // to an allowed origin and block it.
+    response.headers_mut().insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    response.headers_mut().append("vary", HeaderValue::from_static("Origin"));
 
     if origin.is_empty() || !allowed_origin(&origin, host.as_deref()) {
         // A client that is not a browser sends no Origin; then nothing belongs on the answer,
@@ -47,11 +50,9 @@ pub async fn middleware(req: Request, next: Next) -> Response {
         return response;
     }
 
-    let headers = response.headers_mut();
     // An Origin a header value cannot hold is not a browser request; answer without CORS.
     if let Ok(value) = HeaderValue::from_str(&origin) {
-        headers.insert("access-control-allow-origin", value);
-        headers.append("vary", HeaderValue::from_static("Origin"));
+        response.headers_mut().insert("access-control-allow-origin", value);
     }
 
     response

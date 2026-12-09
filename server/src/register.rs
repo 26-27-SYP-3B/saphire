@@ -4,7 +4,7 @@ use axum::response::Response;
 use axum::routing::post;
 use axum::Router;
 use serde::Deserialize;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::Semaphore;
 
 use crate::{db, jsonbody, ratelimit, respond, respond::Failure, sanitize, state::AppState, user};
@@ -40,27 +40,42 @@ pub fn allowed_username(name: &str) -> bool {
 /// normal login still finishes without waiting.
 pub const HASH_CONCURRENCY: usize = 2;
 
-static HASH_PERMITS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(HASH_CONCURRENCY));
+static HASH_PERMITS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(HASH_CONCURRENCY)));
 
 /// Hashes a password off the request thread. bcrypt on the runtime thread would block one worker
 /// for those 300 ms, and a few parallel logins would stall every other request on the server.
+///
+/// The permit is moved into the blocking task, not held by the request: a client that disconnects
+/// drops the handler future, and a permit released then would let another hash start while the
+/// first one still runs — the cap would only hold for requests that stay connected.
 pub async fn hash_password(password: String) -> Result<String, Failure> {
-    let _permit = HASH_PERMITS.acquire().await.expect("the hashing semaphore");
-    tokio::task::spawn_blocking(move || bcrypt::hash(&password, BCRYPT_COST))
+    let permit = HASH_PERMITS
+        .clone()
+        .acquire_owned()
         .await
-        .map_err(|_| Failure::Db("hashing failed".to_string()))?
-        .map_err(|_| Failure::Db("hashing failed".to_string()))
+        .map_err(|_| Failure::Db("hashing is not available".to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        bcrypt::hash(&password, BCRYPT_COST)
+    })
+    .await
+    .map_err(|_| Failure::Db("hashing failed".to_string()))?
+    .map_err(|_| Failure::Db("hashing failed".to_string()))
 }
 
 /// The other half: comparing a password against a stored hash, also off the request thread and
 /// under the same cap, so an unknown user and a wrong password cost the same.
 pub async fn verify_password(password: String, hash: String) -> bool {
-    let Ok(_permit) = HASH_PERMITS.acquire().await else {
+    let Ok(permit) = HASH_PERMITS.clone().acquire_owned().await else {
         return false;
     };
-    tokio::task::spawn_blocking(move || bcrypt::verify(&password, &hash).unwrap_or(false))
-        .await
-        .unwrap_or(false)
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        bcrypt::verify(&password, &hash).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Reports the first problem with the input, or nothing if it is acceptable. This is the

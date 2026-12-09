@@ -119,6 +119,21 @@ async fn a_body_that_is_an_array_instead_of_an_object_is_refused() {
     assert_eq!(reply.status, StatusCode::CREATED, "the object form -> {} ({})", reply.status, reply.body);
 }
 
+// Two keys with the same name are not one object either: a parser that keeps the last value and a
+// proxy that keeps the first would act on different names, so the duplicate is refused.
+#[tokio::test]
+async fn a_body_with_a_repeated_key_is_refused() {
+    let test = common::setup().await;
+
+    let body = r#"{"username": "firstuser", "username": "seconduser", "password": "valid-password"}"#;
+    let reply = common::post(&test, "/api/register", body, "").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "register with a repeated key -> {} ({})", reply.status, reply.body);
+
+    // Neither name was taken, which is what "nothing was stored" means here.
+    let login = common::post(&test, "/api/login", r#"{"username": "seconduser", "password": "valid-password"}"#, "").await;
+    assert_eq!(login.status, StatusCode::UNAUTHORIZED, "the duplicate was stored: {} ({})", login.status, login.body);
+}
+
 // The 4 KiB limit belongs to the body as it is read, so the boundary is the documented one:
 // exactly 4 KiB is still read, one more byte is not.
 #[tokio::test]
@@ -224,6 +239,34 @@ fn a_configured_proxy_may_name_the_caller() {
         key("10.1.2.3:5000", "1.2.3.4, 203.0.113.5", &trusted),
         "203.0.113.5",
         "a spoofed first entry must not become the bucket"
+    );
+
+    // A proxy that appends a second header line instead of extending the value: the client's own
+    // line comes first, the proxy's last, and the last line wins.
+    let request = |lines: &[&str]| {
+        let mut builder = Request::builder().uri("/");
+        for line in lines {
+            builder = builder.header("x-forwarded-for", *line);
+        }
+        let mut request = builder.body(Body::empty()).expect("build the request");
+        request
+            .extensions_mut()
+            .insert(ConnectInfo("10.1.2.3:5000".parse::<SocketAddr>().expect("an address")));
+        request
+    };
+    assert_eq!(
+        ratelimit::client_ip_with(&request(&["1.2.3.4", "203.0.113.5"]), &trusted),
+        "203.0.113.5",
+        "a second header line must not push the client's line in front"
+    );
+
+    // Two proxies in front: both are skipped and the client behind them names the bucket, so the
+    // limit stays per client instead of per inner proxy.
+    let chain = ["10.1.2.3".parse().expect("an address"), "10.1.2.4".parse().expect("an address")];
+    assert_eq!(
+        ratelimit::client_ip_with(&request(&["203.0.113.5, 10.1.2.4"]), &chain),
+        "203.0.113.5",
+        "a trusted hop must not become the caller"
     );
 }
 

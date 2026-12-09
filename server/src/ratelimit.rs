@@ -152,16 +152,32 @@ fn forwarded_key(req: &Request, trusted: &[IpAddr]) -> Option<String> {
         return None;
     }
 
-    let forwarded = req.headers().get("x-forwarded-for")?;
-    // The last entry, not the first: a proxy that appends (`$proxy_add_x_forwarded_for`, the
-    // common default) puts the address it saw at the end, and everything before it is whatever
-    // the client chose to send. The first entry would let a client mint its own bucket again.
-    let last = forwarded.to_str().ok()?.split(',').next_back()?.trim();
-    if last.is_empty() {
-        return None;
+    // The chain is read from the right: the closest hop is the last entry of the last line, and
+    // each trusted proxy in front of it is skipped. The first address that is not one of our
+    // proxies is the caller. Walking from the left would take whatever the client sent, and a
+    // proxy that appends a *new header line* would leave the client's own line first.
+    for value in req.headers().get_all("x-forwarded-for").iter().rev() {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        for entry in value.split(',').rev() {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let key = peer_key(entry);
+            // A value that is not an address is not a hop; it cannot name a bucket either.
+            let Ok(address) = key.parse::<IpAddr>() else {
+                continue;
+            };
+            if is_trusted_proxy(address, trusted) {
+                continue;
+            }
+            return Some(key);
+        }
     }
 
-    Some(peer_key(last))
+    None
 }
 
 /// Whether the peer may name the caller: this machine, or an address the operator configured.
