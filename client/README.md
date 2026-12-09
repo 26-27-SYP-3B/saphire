@@ -1,7 +1,8 @@
 # Saphire Client
 
 The Flutter app for Saphire: it streams the songs of a Saphire server and plays the audio files
-on the device. The layout follows Spotify, with marine blue where Spotify has green.
+on the device. The layout follows Spotify, in the warm paper-and-terracotta palette of the house
+style: a page, one accent colour, and no gradients.
 
 ## Running
 
@@ -23,8 +24,9 @@ flutter build apk --release
 
 ## What the app does
 
-- **Home** – greeting, a search over the library the app read, local songs, and an upload button
-  that sends files to the shared server library.
+- **Home** – a greeting that names the account only when there is one, "Zuletzt gespielte Songs"
+  (the songs the player opened, newest first, a tap puts one back on), "Deine Alben", and a search
+  over the library the app read. Adding songs is the library's job, so it is not repeated here.
 - **Suche** – one field over the server library and the songs on this device.
 - **Bibliothek** – the Spotify library: filter chips (Playlists, Alben, Künstler*innen, Lokal), the
   list/grid switch, sort and metadata filters, a right-click menu on a row, and a "+" that creates
@@ -39,7 +41,7 @@ flutter build apk --release
   shuffle/previous/play/next/repeat, queue, share and device sheet; swiping down closes it.
 - **Lokale Songs** – mp3, flac, m4a and the other formats `audio_metadata_reader` understands are
   read with their title, artist, album, genre, year, length and cover. The file stays where it is;
-  the app stores its path and metadata, never a copy.
+  the app stores its path and metadata, never a copy. They are added in the library's "+" sheet.
 
 ## Layout
 
@@ -47,8 +49,9 @@ flutter build apk --release
   800 px, the bottom navigation on a phone, the queue column or drop-up, and the player.
 - `PlayerBar` and `PlayerView` are two views of the same `QueuePlayer`; the app creates exactly one
   queue and one player in `main.dart`.
-- Colors live in `lib/app/theme.dart`; a widget takes its colors from the `ColorScheme` or the
-  palette constants there.
+- Colors live in `lib/app/theme.dart`. Anything pressable is painted in the one action colour,
+  with a hover that brightens it and a wash under it; body text uses the text colours. A widget
+  must not hard-code a button's colours — the button themes carry them.
 - One `Track` (`lib/shared/domain/track.dart`) represents a server song and a device song; its
   `source` says which. `QueueEntry` adds the queue position and is what the player reads.
 
