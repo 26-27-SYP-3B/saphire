@@ -14,7 +14,8 @@ flutter run
 The server address is asked for on the first start and kept on the device. For a phone the default
 `127.0.0.1` is the phone itself, so enter the LAN address of the development machine in the setup
 (for the Android emulator that is `10.0.2.2`). The same address can be changed later under
-Einstellungen.
+Einstellungen. The first start also offers "Weiter ohne Server": the app then opens without an
+account and plays only the files on the device.
 
 ```bash
 flutter analyze
@@ -38,7 +39,8 @@ flutter build apk --release
   "Als Nächstes aus: <Quelle>", with drag and drop to reorder and swipe or the menu to remove.
 - **Player** – a mini player above the phone navigation and a desktop bar across the bottom, both
   over one shared queue and one audio player. The full player has a cover, heart, seek line,
-  shuffle/previous/play/next/repeat, queue, share and device sheet; swiping down closes it.
+  shuffle/previous/play/next/repeat and a compact queue; swiping down closes it. The desktop bar
+  adds volume; on a phone the device's volume buttons set it.
 - **Lokale Songs** – mp3, flac, m4a and the other formats `audio_metadata_reader` understands are
   read with their title, artist, album, genre, year, length and cover. The file stays where it is;
   the app stores its path and metadata, never a copy. They are added in the library's "+" sheet.
@@ -60,7 +62,9 @@ flutter build apk --release
 - Likes (the heart) are kept for the running session only: there is no favourites endpoint yet.
 - The queue order move is device state until the server has a reorder endpoint (api-docs.md,
   Upcoming).
-- There is no device selection endpoint; the device sheet names the current device and says that
-  no other one is connected.
-- Reading the tags of a large folder happens on the UI isolate; a folder import of hundreds of
-  files can pause briefly.
+- There is no device selection endpoint: playback always happens on the device that sends the
+  request.
+- Search filters the library the app read once; there is no search endpoint yet (api-docs.md,
+  Upcoming), so a library changed on the server is only seen when the library is read again.
+- A local file's tags are read once when the song is added and stored with it; a later tag edit
+  is not picked up.
