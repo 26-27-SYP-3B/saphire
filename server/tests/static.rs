@@ -91,6 +91,40 @@ async fn the_page_keeps_its_token_out_of_referrers_and_out_of_frames() {
     }
 }
 
+// `clean` splits on "/", which is the only separator on Unix. On Windows a backslash separates
+// too, so a name with one would climb out of the page folder when it is joined to it. The page
+// has no such file, so the path is refused rather than resolved — on every platform, so the
+// rule does not depend on which one the server runs on.
+#[tokio::test]
+async fn the_page_refuses_a_path_with_a_windows_separator_or_drive() {
+    let mut test = common::setup().await;
+    let dir = tempfile::TempDir::new().expect("the test page folder");
+    page(&mut test, &dir);
+
+    let cases = [
+        "/static/..\\..\\Windows\\win.ini",
+        "/static/..\\index.html",
+        "/static/C:/Windows/win.ini",
+        "/static/C:\\Windows\\win.ini",
+    ];
+
+    for path in cases {
+        let reply = common::get(&test, path, "").await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "GET {path} -> {} ({})",
+            reply.status,
+            reply.body
+        );
+        assert!(
+            !reply.body.contains("Saphire") && !reply.body.contains("doctype"),
+            "GET {path} served content: {}",
+            reply.body
+        );
+    }
+}
+
 // The index file is the folder, so the page keeps one address: a link in the HTML must not
 // quietly point at a redirect.
 #[tokio::test]

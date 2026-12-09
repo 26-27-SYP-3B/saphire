@@ -46,6 +46,14 @@ pub async fn handle(State(state): State<StaticState>, req: Request) -> Response 
     let requested = under_mount(req.uri().path());
     let name = clean(&requested);
 
+    // `clean` splits on "/", which is the only separator on the systems this runs on. On
+    // Windows a backslash is one too, so a literal `..\..\` in the path would climb out of
+    // the folder when the name is joined. The page has no file with a backslash or a colon in
+    // its name, so such a path is refused instead of resolved.
+    if name.split('/').any(|part| part.contains('\\') || part.contains(':')) {
+        return not_found();
+    }
+
     // The index file is the folder, so the page keeps one address: a link in the HTML must not
     // quietly point at a redirect.
     if name.ends_with("/index.html") {
