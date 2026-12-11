@@ -9,19 +9,31 @@
   <base href="/static/">
   <link rel="icon" href="assets/saphire_logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <!-- A plain script, not a module: the theme script below runs before the first paint and
+       needs the accent derivation right away. -->
+  <script src="accent.js"></script>
   <script>
     // Set the theme before the first paint so a dark room does not flash a white page.
     try {
       const choice = localStorage.getItem("saphire.theme") || "system";
       const dark = choice === "dark" || (choice === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
       document.documentElement.dataset.theme = dark ? "dark" : "light";
+      // The accent tones derive from the surfaces, so they land with the theme — a picked
+      // colour does not flash the house terracotta first.
+      if (window.SaphireAccent) SaphireAccent.apply(dark ? "dark" : "light", SaphireAccent.read());
     } catch (_) {}
   </script>
 </head>
 <body>
 
 <div id="auth" class="auth" hidden>
-  <img class="auth-logo" src="assets/saphire_logo.svg" alt="Saphire" width="44" height="44">
+  <!-- Inline so the tile follows the picked accent through var(--accent) and the S flips to
+       ink when the tile gets pale (var fallback is the asset's cream). The geometry mirrors
+       assets/saphire_logo.svg, which stays the source for the favicon and the Flutter app. -->
+  <svg class="auth-logo" viewBox="0 0 1200 1200" width="44" height="44" role="img" aria-label="Saphire">
+    <rect width="1200" height="1200" rx="218" fill="var(--accent)"/>
+    <path fill="var(--logo-glyph, #FAF9F5)" d="M700 262L836 398L470 398A67 67 0 0 0 470 532L730 532A203 203 0 0 1 730 938L500 938L364 802L730 802A67 67 0 0 0 730 668L470 668A203 203 0 0 1 470 262Z"/>
+  </svg>
   <main class="auth-main">
     <section class="auth-card">
       <p class="eyebrow">Saphire</p>
