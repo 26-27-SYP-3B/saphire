@@ -599,7 +599,7 @@ class _SearchScreenState extends State<SearchScreen> {
           color: current ? t.bgRaised : null,
           border: Border(
             left: BorderSide(
-              color: current ? t.accent : Colors.transparent,
+              color: current ? t.accentText : Colors.transparent,
               width: 2,
             ),
             bottom: BorderSide(color: t.border),
