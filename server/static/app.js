@@ -2679,7 +2679,9 @@ async function repaintFavicon() {
     const A = window.SaphireAccent;
     // The glyph rule of saphire_logo.dart: cream while white clears the tile 3:1, ink on a pale pick.
     const glyph = A.contrastRatio([255, 255, 255], A.hexToRgb(accent)) >= 3 ? "#FAF9F5" : "#1F1E1D";
-    const svg = logoAsset.replaceAll("#D97757", accent).replaceAll("#FAF9F5", glyph);
+    // One pass, not two replaceAll calls: a pick of the cream #FAF9F5 would otherwise be
+    // swallowed by the second pass, which then also repaints the tile the first pass created.
+    const svg = logoAsset.replace(/#D97757|#FAF9F5/g, (m) => (m === "#D97757" ? accent : glyph));
     link.href = "data:image/svg+xml," + encodeURIComponent(svg);
   } catch (_) {
     link.href = "assets/saphire_logo.svg";
