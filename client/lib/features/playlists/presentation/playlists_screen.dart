@@ -1042,6 +1042,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                     // Filled means it sits on the accent fill, so the icon takes the
                     // on-accent ink instead of the theme's action ink.
                     style: IconButton.styleFrom(
+                      backgroundColor: DreamTokens.of(context).accentButton,
                       foregroundColor: DreamTokens.of(context).onAccent,
                     ),
                     onPressed: _busy ? null : _createSheet,

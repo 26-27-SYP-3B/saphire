@@ -1,4 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+
+/// The house terracotta. A saved accent replaces it; null in the settings means this value.
+const houseAccent = Color(0xFFD97757);
 
 /// The dreamUI palette: warm paper, ink, and one terracotta accent. The names are the tokens
 /// from the house style; every widget reads them from [DreamTokens] so light and dark stay in
@@ -62,7 +67,7 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
     text: Color(0xFF1F1E1D),
     textMuted: Color(0xFF73726C),
     border: Color(0xFFE8E6DC),
-    accent: Color(0xFFD97757),
+    accent: houseAccent,
     accentHover: Color(0xFFC6613F),
     accentButton: Color(0xFFB85C3F),
     accentText: Color(0xFFA84A2E),
@@ -83,7 +88,7 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
     text: Color(0xFFECEBE4),
     textMuted: Color(0xFF9C9A92),
     border: Color(0xFF3A3A37),
-    accent: Color(0xFFD97757),
+    accent: houseAccent,
     accentHover: Color(0xFFE08A6A),
     accentButton: Color(0xFFB85C3F),
     accentText: Color(0xFFE08A6A),
@@ -94,6 +99,36 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
     shadowSoft: Color(0x1F000000),
     shadowPop: Color(0x38000000),
   );
+
+  /// The palette with [accent] in place of the house terracotta. The action colours are
+  /// derived rather than taken from the picker: a label and a filled button need 4.5:1, and
+  /// no arbitrary RGB guarantees that (user story 78). The house accent returns the hand
+  /// tuned palette unchanged.
+  static DreamTokens withAccent(Brightness brightness, Color accent) {
+    final base = brightness == Brightness.dark ? dark : light;
+    if (accent == base.accent) return base;
+    final button = _buttonFill(accent, base);
+    return base.copyWith(
+      accent: accent,
+      accentHover: Color.lerp(
+        accent,
+        brightness == Brightness.dark ? Colors.white : Colors.black,
+        0.12,
+      ),
+      accentButton: button,
+      // A white label unless the fill is too light for one; the ink the search accepted.
+      onAccent: contrastRatio(Colors.white, button) >= 4.5
+          ? Colors.white
+          : light.text,
+      accentText: _readable(accent, [
+        base.bg,
+        base.bgSubtle,
+        base.bgRaised,
+        base.bgHover,
+        base.surface,
+      ], 4.5),
+    );
+  }
 
   static DreamTokens of(BuildContext context) =>
       Theme.of(context).extension<DreamTokens>() ?? light;
@@ -167,6 +202,62 @@ class DreamTokens extends ThemeExtension<DreamTokens> {
   }
 }
 
+/// The WCAG relative luminance of [color], used to decide whether a label stays readable.
+double _luminance(Color color) {
+  double channel(double value) => value <= 0.03928
+      ? value / 12.92
+      : math.pow((value + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * channel(color.r) +
+      0.7152 * channel(color.g) +
+      0.0722 * channel(color.b);
+}
+
+/// The WCAG contrast ratio of two colours: 1 for the same colour, 21 for black on white.
+/// 4.5 is the AA threshold for normal text, 3 for graphics and large text.
+double contrastRatio(Color a, Color b) {
+  final first = _luminance(a);
+  final second = _luminance(b);
+  final lighter = math.max(first, second);
+  final darker = math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// [color] moved towards black or white until it reaches [min] against every surface it
+/// can sit on. A colour with no contrast left has nowhere to go; 32 steps of 10 % are
+/// always enough to get there.
+Color _readable(Color color, List<Color> surfaces, double min) {
+  bool fits(Color candidate) =>
+      surfaces.every((surface) => contrastRatio(candidate, surface) >= min);
+  // The darker end, unless the surfaces are so dark that only white can carry text.
+  final towards =
+      surfaces.every((surface) => contrastRatio(Colors.black, surface) >= min)
+      ? Colors.black
+      : Colors.white;
+  var result = color;
+  for (var i = 0; i < 32 && !fits(result); i++) {
+    result = Color.lerp(result, towards, 0.1)!;
+  }
+  return result;
+}
+
+/// A filled button has to stand out from the page (3:1) and carry a label (4.5:1). For
+/// some picks no tone near the accent clears both, so the search walks outwards from the
+/// accent and takes the first tone that does.
+Color _buttonFill(Color accent, DreamTokens base) {
+  bool fits(Color candidate) =>
+      contrastRatio(candidate, base.bg) >= 3 &&
+      (contrastRatio(Colors.white, candidate) >= 4.5 ||
+          contrastRatio(DreamTokens.light.text, candidate) >= 4.5);
+  var result = accent;
+  for (var step = 1; step <= 32 && !fits(result); step++) {
+    for (final towards in [Colors.black, Colors.white]) {
+      result = Color.lerp(accent, towards, math.min(step * 0.1, 1))!;
+      if (fits(result)) return result;
+    }
+  }
+  return result;
+}
+
 /// The ink of every pressable control: the accent colour while it can be pressed, muted when
 /// it cannot. User story 69 asks that all pressable things share one colour, so that rule
 /// lives here once instead of being repeated (and drifted apart) in each page.
@@ -198,14 +289,20 @@ WidgetStateProperty<Color?> _actionWash(DreamTokens t) =>
       return null;
     });
 
-ThemeData buildTheme([Brightness brightness = Brightness.light]) {
-  final dark = brightness == Brightness.dark;
-  final t = dark ? DreamTokens.dark : DreamTokens.light;
+ThemeData buildTheme([
+  Brightness brightness = Brightness.light,
+  Color accent = houseAccent,
+]) {
+  final t = DreamTokens.withAccent(brightness, accent);
 
   final scheme = ColorScheme(
     brightness: brightness,
     primary: t.accent,
-    onPrimary: t.onAccent,
+    // The caret and any standard widget painting text on `primary` need a label tone that
+    // survives a pale pick; the derived fill is not what primary is drawn as.
+    onPrimary: contrastRatio(Colors.white, t.accent) >= 4.5
+        ? Colors.white
+        : DreamTokens.light.text,
     primaryContainer: t.bgRaised,
     onPrimaryContainer: t.text,
     secondary: t.accentHover,
@@ -297,7 +394,7 @@ ThemeData buildTheme([Brightness brightness = Brightness.light]) {
       enabledBorder: inputBorder,
       focusedBorder: OutlineInputBorder(
         borderRadius: inputRadius,
-        borderSide: BorderSide(color: t.accent, width: 1.5),
+        borderSide: BorderSide(color: t.accentText, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: inputRadius,
@@ -313,28 +410,35 @@ ThemeData buildTheme([Brightness brightness = Brightness.light]) {
       suffixIconColor: t.textMuted,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: t.accentButton,
-        foregroundColor: t.onAccent,
-        minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        elevation: 0,
-        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      ).copyWith(
-        // The fill is the strongest "press me" signal there is, so it keeps the accent. The
-        // hover wash is black, not white: the label is white, so darkening the fill raises
-        // its contrast (4.5:1 to about 5.4:1) where a light wash would lower it.
-        overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.pressed)) {
-            return Colors.black.withValues(alpha: 0.18);
-          }
-          if (states.contains(WidgetState.hovered)) {
-            return Colors.black.withValues(alpha: 0.10);
-          }
-          return null;
-        }),
-      ),
+      style:
+          FilledButton.styleFrom(
+            backgroundColor: t.accentButton,
+            foregroundColor: t.onAccent,
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            elevation: 0,
+            shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+            textStyle: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ).copyWith(
+            // The fill is the strongest "press me" signal there is, so it keeps the accent.
+            // The wash goes away from the label: darkening a fill under a white label raises
+            // its contrast, lightening a fill under an ink label does the same.
+            overlayColor: WidgetStateProperty.resolveWith((states) {
+              final wash = _luminance(t.onAccent) > 0.5
+                  ? Colors.black
+                  : Colors.white;
+              if (states.contains(WidgetState.pressed)) {
+                return wash.withValues(alpha: 0.18);
+              }
+              if (states.contains(WidgetState.hovered)) {
+                return wash.withValues(alpha: 0.10);
+              }
+              return null;
+            }),
+          ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
@@ -445,23 +549,29 @@ ThemeData buildTheme([Brightness brightness = Brightness.light]) {
       ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
-      color: t.accent,
+      // Thin graphics get the derived tone: a pale pick would vanish on the paper.
+      color: t.accentText,
       linearTrackColor: t.border,
       circularTrackColor: t.border,
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: t.accent,
+      activeTrackColor: t.accentText,
       inactiveTrackColor: t.border,
-      thumbColor: t.accent,
-      overlayColor: t.accent.withValues(alpha: 0.12),
+      thumbColor: t.accentText,
+      overlayColor: t.accentText.withValues(alpha: 0.12),
       trackHeight: 3,
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
     ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: t.accentText,
+      selectionHandleColor: t.accentText,
+      selectionColor: t.accent.withValues(alpha: 0.3),
+    ),
     tabBarTheme: TabBarThemeData(
       labelColor: t.text,
       unselectedLabelColor: t.textMuted,
-      indicatorColor: t.accent,
+      indicatorColor: t.accentText,
       dividerColor: Colors.transparent,
       indicatorSize: TabBarIndicatorSize.tab,
       labelStyle: const TextStyle(fontWeight: FontWeight.w600),

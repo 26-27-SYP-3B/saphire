@@ -833,6 +833,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             // on-accent ink; the theme's action ink would be terracotta on
                             // terracotta. The widget's own style wins over the theme.
                             style: IconButton.styleFrom(
+                              backgroundColor: t.accentButton,
                               foregroundColor: t.onAccent,
                             ),
                             onPressed: rows.isEmpty || _busy
@@ -1194,7 +1195,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           color: current ? t.bgRaised : null,
           border: Border(
             left: BorderSide(
-              color: current ? t.accent : Colors.transparent,
+              color: current ? t.accentText : Colors.transparent,
               width: 2,
             ),
             bottom: BorderSide(color: t.border),
@@ -1711,7 +1712,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         children: [
           LinearProgressIndicator(
             minHeight: 2,
-            color: theme.colorScheme.primary,
+            color: DreamTokens.of(context).accentText,
             backgroundColor: theme.colorScheme.outline,
           ),
           const SizedBox(height: 8),

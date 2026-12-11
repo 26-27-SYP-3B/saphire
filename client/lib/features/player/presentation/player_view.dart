@@ -173,7 +173,7 @@ class _PlayerViewState extends State<PlayerView> {
                                 ? Icons.favorite
                                 : Icons.favorite_border,
                             color: widget.player.isLiked
-                                ? DreamTokens.of(context).accent
+                                ? DreamTokens.of(context).accentText
                                 : scheme.onSurfaceVariant,
                           ),
                         ),
@@ -359,13 +359,13 @@ class _PlayerViewState extends State<PlayerView> {
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 4,
-                activeTrackColor: DreamTokens.of(context).accent,
+                activeTrackColor: DreamTokens.of(context).accentText,
                 inactiveTrackColor: DreamTokens.of(context).border,
                 disabledActiveTrackColor: DreamTokens.of(context).border,
                 disabledInactiveTrackColor: DreamTokens.of(context).border,
-                thumbColor: DreamTokens.of(context).accent,
+                thumbColor: DreamTokens.of(context).accentText,
                 disabledThumbColor: DreamTokens.of(context).textMuted,
-                overlayColor: DreamTokens.of(context).accent
+                overlayColor: DreamTokens.of(context).accentText
                     .withValues(alpha: 0.12),
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
@@ -426,7 +426,7 @@ class _PlayerViewState extends State<PlayerView> {
               Icons.shuffle,
               size: 22,
               color: widget.player.shuffle
-                  ? DreamTokens.of(context).accent
+                  ? DreamTokens.of(context).accentText
                   : scheme.onSurfaceVariant,
             ),
           ),
@@ -461,7 +461,7 @@ class _PlayerViewState extends State<PlayerView> {
               Icons.repeat_one,
               size: 22,
               color: widget.player.repeatOne
-                  ? DreamTokens.of(context).accent
+                  ? DreamTokens.of(context).accentText
                   : scheme.onSurfaceVariant,
             ),
           ),
@@ -501,7 +501,7 @@ class _PlayerViewState extends State<PlayerView> {
           icon: Icon(
             Icons.queue_music,
             size: 20,
-            color: _queueOpen ? DreamTokens.of(context).accent : null,
+            color: _queueOpen ? DreamTokens.of(context).accentText : null,
           ),
           label: Text(
             'Warteschlange',

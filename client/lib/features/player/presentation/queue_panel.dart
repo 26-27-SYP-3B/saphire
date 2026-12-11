@@ -1031,7 +1031,7 @@ class _QueuePanelState extends State<QueuePanel> {
             left: BorderSide(
               // The current song and the row under a dragged one both need a marker; a bare
               // hover colour is too quiet to show where the drop will land.
-              color: current || dropOn ? t.accent : Colors.transparent,
+              color: current || dropOn ? t.accentText : Colors.transparent,
               width: 2,
             ),
             bottom: BorderSide(color: t.border),

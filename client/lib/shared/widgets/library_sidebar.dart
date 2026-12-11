@@ -115,7 +115,7 @@ class LibrarySidebar extends StatelessWidget {
                         Icon(
                           Icons.library_books,
                           size: 22,
-                          color: DreamTokens.of(context).accent,
+                          color: DreamTokens.of(context).accentText,
                         ),
                         const SizedBox(width: 12),
                         Expanded(

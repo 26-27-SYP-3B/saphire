@@ -116,6 +116,67 @@ void main() {
       });
     });
   }
+
+  // Story 78: any RGB may become the accent, so the theme derives the readable tones
+  // instead of trusting the picker.
+  group('an accent the user picked', () {
+    const accents = [
+      Color(0xFFFFE066), // pale yellow: a white label would vanish
+      Color(0xFF00A0FF), // mid blue
+      Color(0xFF101820), // near black
+      Color(0xFFE040A0), // magenta
+      Color(0xFFFFFFFF), // the corner of the colour field
+      Color(0xFF000000),
+      Color(0xFF808080), // grey carries no hue
+    ];
+    const modes = [('light', Brightness.light), ('dark', Brightness.dark)];
+
+    for (final (mode, brightness) in modes) {
+      for (final accent in accents) {
+        test('$mode ${accent.toARGB32().toRadixString(16)} stays readable', () {
+          final tokens = DreamTokens.withAccent(brightness, accent);
+
+          // The picked colour is the accent; the tones that carry text and labels are
+          // derived from it.
+          expect(tokens.accent, accent);
+          for (final surface in [
+            tokens.bg,
+            tokens.bgSubtle,
+            tokens.bgRaised,
+            tokens.surface,
+          ]) {
+            expect(
+              _contrast(tokens.accentText, surface),
+              greaterThanOrEqualTo(4.5),
+              reason: 'action ink on $surface',
+            );
+          }
+          expect(
+            _contrast(tokens.onAccent, tokens.accentButton),
+            greaterThanOrEqualTo(4.5),
+          );
+          // The fill is the "press me" signal, so it must stand out from the page too.
+          expect(
+            _contrast(tokens.accentButton, tokens.bg),
+            greaterThanOrEqualTo(3),
+            reason: 'the filled button stands out from the page',
+          );
+        });
+      }
+    }
+
+    // The settings page warns with the same number the theme derives by.
+    test('the public contrast is the WCAG ratio', () {
+      expect(contrastRatio(Colors.black, Colors.white), closeTo(21, 0.01));
+      expect(
+        contrastRatio(const Color(0xFFD97757), const Color(0xFFFAF9F5)),
+        closeTo(
+          _contrast(const Color(0xFFD97757), const Color(0xFFFAF9F5)),
+          1e-9,
+        ),
+      );
+    });
+  });
 }
 
 /// WCAG relative luminance, used to keep the action colour readable.
