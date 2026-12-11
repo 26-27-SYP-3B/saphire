@@ -43,8 +43,12 @@ restructure.
   `server/static/`. A UI change (colour, theme, layout, component) belongs to both — always
   update the server's web front end too, in the same task. The design stays in step: the
   client's tokens are `DreamTokens` in `client/lib/app/theme.dart`, the web's are the CSS
-  variables in `server/static/style.css`, and `server/static/accent.js` mirrors the accent
-  derivation (`DreamTokens.withAccent`) so a picked accent reads the same in both.
+  variables in `server/static/style.css` plus the runtime-set `--logo-glyph` (its cream
+  fallback lives in the SVG markup), and `server/static/accent.js` mirrors the accent
+  derivation (`DreamTokens.withAccent`: pick, button fill, action ink, on-accent, glyph
+  rule) so a picked accent reads the same in both. The hover and press washes are the one
+  exception: the web keeps its house alphas in `--active` instead of the client's
+  `_actionWash`.
 
 ## Security rules — do not weaken these
 
