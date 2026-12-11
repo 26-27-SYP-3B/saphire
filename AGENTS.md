@@ -39,6 +39,16 @@ restructure.
 - All responses go through the helpers in `src/respond.rs`. One file per domain area (e.g. `src/user.rs`, `src/register.rs`).
 - Comments explain *why*, not *what* — e.g. why the password length cap is 72.
 - Keep `api-docs.md` (in the project root) in sync: any endpoint change must update its entry, including status codes and error messages, and move planned endpoints between its **Upcoming** and **Implemented** sections.
+- The app has **two front ends**: the Flutter client (`client/`) and the web UI in
+  `server/static/`. A UI change (colour, theme, layout, component) belongs to both — always
+  update the server's web front end too, in the same task. The design stays in step: the
+  client's tokens are `DreamTokens` in `client/lib/app/theme.dart`, the web's are the CSS
+  variables in `server/static/style.css` plus the runtime-set `--logo-glyph` (its cream
+  fallback lives in the SVG markup), and `server/static/accent.js` mirrors the accent
+  derivation (`DreamTokens.withAccent`: pick, button fill, action ink, on-accent, glyph
+  rule) so a picked accent reads the same in both. The hover and press washes are the one
+  exception: the web keeps its house alphas in `--active` instead of the client's
+  `_actionWash`.
 
 ## Security rules — do not weaken these
 

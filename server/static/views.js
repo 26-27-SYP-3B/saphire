@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { colorFieldHTML } from "./colorfield.js";
 import {
   albumOf,
   artistOf,
@@ -12,13 +13,24 @@ import {
 
 const UNKNOWN_FILTER = "Unbekannt";
 
+// The logo as inline SVG so the tile follows the picked accent through var(--accent) and
+// the S flips to ink on a pale tile through var(--logo-glyph) — accent.js sets that
+// variable, the stylesheet's cream is the fallback. The geometry mirrors
+// assets/saphire_logo.svg, which stays the source for the favicon and the Flutter client.
+export function logoSVG(size) {
+  return `<svg viewBox="0 0 1200 1200" width="${size}" height="${size}" aria-hidden="true" focusable="false">
+    <rect width="1200" height="1200" rx="218" fill="var(--accent)"/>
+    <path fill="var(--logo-glyph, #FAF9F5)" d="M700 262L836 398L470 398A67 67 0 0 0 470 532L730 532A203 203 0 0 1 730 938L500 938L364 802L730 802A67 67 0 0 0 730 668L470 668A203 203 0 0 1 470 262Z"/>
+  </svg>`;
+}
+
 export function sidebarHTML(app) {
   const state = app.state;
   const playlists = state.playlists;
   return `
     <div class="sidebar-top">
       <button class="logo-button" data-route="#/home" aria-label="Startseite">
-        <img src="assets/saphire_logo.svg" alt="" width="38" height="38">
+        ${logoSVG(38)}
         <span class="logo-name">Saphire</span>
       </button>
     </div>
@@ -78,7 +90,7 @@ export function topbarHTML(app) {
   const user = state.user?.username || "";
   return `
     <button class="topbar-mobile-logo" data-route="#/home" aria-label="Startseite">
-      <img src="assets/saphire_logo.svg" alt="">
+      ${logoSVG(30)}
     </button>
     <div class="search-field" role="search">
       ${icon("search", "sm")}
@@ -685,7 +697,14 @@ export function accountHTML(app) {
       ${item("light", "Hell", "sun")}
       ${item("dark", "Dunkel", "moon")}
     </div>
-    <p class="eyebrow" style="margin-bottom:8px">Hilfe</p>
+    <div class="cf-label">
+      <span>Akzentfarbe</span>
+      <span class="muted" data-cf-hex style="font-size:12.5px"></span>
+    </div>
+    ${colorFieldHTML()}
+    <p class="notice warn" data-cf-hint hidden>Hinweis: Diese Farbe hat wenig Kontrast zum Hintergrund. Texte, Knöpfe und dünne Linien bekommen deshalb einen besser lesbaren Ton.</p>
+    <button class="btn btn-outline" data-action="accent-reset" style="margin-top:12px">${icon("refresh", "sm")} Zurücksetzen</button>
+    <p class="eyebrow" style="margin:16px 0 8px">Hilfe</p>
     <button class="btn btn-outline btn-block" data-action="shortcuts" style="justify-content:flex-start">${icon("keyboard")} Tastenkürzel anzeigen</button>
     <button class="btn btn-outline btn-block" data-action="logout" style="justify-content:flex-start;margin-top:8px">${icon("arrow-left")} Abmelden</button>`;
 }
