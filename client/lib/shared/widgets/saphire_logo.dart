@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-/// The logo, so both screens use the same asset and the same radius.
+/// The logo, so both screens use the same asset.
 class SaphireLogo extends StatelessWidget {
   const SaphireLogo({super.key, required this.size});
 
@@ -9,16 +9,13 @@ class SaphireLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The lines in the SVG are thin; below ~120 px they become sub-pixel and look
-    // blurry. For a small logo the stroke widths would have to be higher in the SVG.
-    // The radius is the same as the one of the fields in app/theme.dart.
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: SvgPicture.asset(
-        'assets/saphire_logo.svg',
-        height: size,
-        semanticsLabel: 'Saphire',
-      ),
+    // The tile in the SVG carries its own rounded corners (218 of 1200, which is the 8 px
+    // the web front end uses at 44 px), and the glyph is drawn for 44 px and down, so the
+    // asset is scaled as it is instead of being clipped again at a fixed radius.
+    return SvgPicture.asset(
+      'assets/saphire_logo.svg',
+      height: size,
+      semanticsLabel: 'Saphire',
     );
   }
 }

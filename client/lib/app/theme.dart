@@ -1,148 +1,477 @@
 import 'package:flutter/material.dart';
 
-/// The one palette of the app: Spotify's black with marine blue where Spotify has its green.
-/// Every colour a widget draws comes from here or from the [ColorScheme] built out of it — no
-/// screen mixes in a colour of its own.
-const canvas = Color(0xFF000000);
-const fieldBackground = Color(0xFF0A1F44);
-const elevated = Color(0xFF001F54);
-const hover = Color(0xFF163566);
-const hairline = Color(0xFF1E335C);
-const accent = Color(0xFF1E4FD8);
-const accentBright = Color(0xFF5B8DEF);
-const bodyText = Color(0xFFF5F7FA);
-const mutedText = Color(0xFFA7B4C8);
-const errorText = Color(0xFFFF6B6B);
+/// The dreamUI palette: warm paper, ink, and one terracotta accent. The names are the tokens
+/// from the house style; every widget reads them from [DreamTokens] so light and dark stay in
+/// step.
+class DreamTokens extends ThemeExtension<DreamTokens> {
+  const DreamTokens({
+    required this.bg,
+    required this.bgSubtle,
+    required this.bgRaised,
+    required this.bgHover,
+    required this.surface,
+    required this.text,
+    required this.textMuted,
+    required this.border,
+    required this.accent,
+    required this.accentHover,
+    required this.accentButton,
+    required this.accentText,
+    required this.onAccent,
+    required this.success,
+    required this.warning,
+    required this.danger,
+    required this.shadowSoft,
+    required this.shadowPop,
+  });
 
-/// The player draws itself darker than the pages, because it sits over content while a song
-/// plays. These are the same navy family, one step apart.
-const playerCard = Color(0xFF0A1F44);
-const playerCardBorder = Color(0xFF163566);
-const playerAccent = accentBright;
-const playerBarMuted = Color(0xFF2A3E66);
+  final Color bg;
+  final Color bgSubtle;
+  final Color bgRaised;
+  final Color bgHover;
+  final Color surface;
+  final Color text;
+  final Color textMuted;
+  final Color border;
+  final Color accent;
+  final Color accentHover;
 
-ThemeData buildTheme() {
-  final colorScheme =
-      ColorScheme.fromSeed(
-        seedColor: accent,
-        brightness: Brightness.dark,
-      ).copyWith(
-        primary: accent,
-        onPrimary: Colors.white,
-        secondary: accentBright,
-        onSecondary: Colors.white,
-        surface: canvas,
-        onSurface: bodyText,
-        onSurfaceVariant: mutedText,
-        surfaceContainer: fieldBackground,
-        surfaceContainerHigh: elevated,
-        outline: hairline,
-        error: errorText,
-      );
+  /// The terracotta used behind white text on a filled button. It is a little deeper than
+  /// [accent] so the label clears AA contrast.
+  final Color accentButton;
 
+  /// The colour of everything that can be pressed: buttons, icon buttons, chips, clickable
+  /// rows. It is deeper than [accent] so a small label still clears AA on the paper. Nothing
+  /// that is not pressable uses it, which is what makes "can I click this?" answerable by
+  /// colour alone (user story 69); a filled primary button keeps its accent fill and white
+  /// label, which reads as the pressed-stronger variant of the same colour.
+  final Color accentText;
+  final Color onAccent;
+  final Color success;
+  final Color warning;
+  final Color danger;
+  final Color shadowSoft;
+  final Color shadowPop;
+
+  static const light = DreamTokens(
+    bg: Color(0xFFFAF9F5),
+    bgSubtle: Color(0xFFF5F4EE),
+    bgRaised: Color(0xFFF0EEE6),
+    bgHover: Color(0xFFEFEDE4),
+    surface: Color(0xFFFFFFFF),
+    text: Color(0xFF1F1E1D),
+    textMuted: Color(0xFF73726C),
+    border: Color(0xFFE8E6DC),
+    accent: Color(0xFFD97757),
+    accentHover: Color(0xFFC6613F),
+    accentButton: Color(0xFFB85C3F),
+    accentText: Color(0xFFA84A2E),
+    onAccent: Colors.white,
+    success: Color(0xFF4F7A5A),
+    warning: Color(0xFFB7791F),
+    danger: Color(0xFFB9402F),
+    shadowSoft: Color(0x0F000000),
+    shadowPop: Color(0x1A000000),
+  );
+
+  static const dark = DreamTokens(
+    bg: Color(0xFF262624),
+    bgSubtle: Color(0xFF1F1E1D),
+    bgRaised: Color(0xFF30302E),
+    bgHover: Color(0xFF2E2E2B),
+    surface: Color(0xFF30302E),
+    text: Color(0xFFECEBE4),
+    textMuted: Color(0xFF9C9A92),
+    border: Color(0xFF3A3A37),
+    accent: Color(0xFFD97757),
+    accentHover: Color(0xFFE08A6A),
+    accentButton: Color(0xFFB85C3F),
+    accentText: Color(0xFFE08A6A),
+    onAccent: Colors.white,
+    success: Color(0xFF7FB48B),
+    warning: Color(0xFFD9A441),
+    danger: Color(0xFFE5766A),
+    shadowSoft: Color(0x1F000000),
+    shadowPop: Color(0x38000000),
+  );
+
+  static DreamTokens of(BuildContext context) =>
+      Theme.of(context).extension<DreamTokens>() ?? light;
+
+  @override
+  DreamTokens copyWith({
+    Color? bg,
+    Color? bgSubtle,
+    Color? bgRaised,
+    Color? bgHover,
+    Color? surface,
+    Color? text,
+    Color? textMuted,
+    Color? border,
+    Color? accent,
+    Color? accentHover,
+    Color? accentButton,
+    Color? accentText,
+    Color? onAccent,
+    Color? success,
+    Color? warning,
+    Color? danger,
+    Color? shadowSoft,
+    Color? shadowPop,
+  }) {
+    return DreamTokens(
+      bg: bg ?? this.bg,
+      bgSubtle: bgSubtle ?? this.bgSubtle,
+      bgRaised: bgRaised ?? this.bgRaised,
+      bgHover: bgHover ?? this.bgHover,
+      surface: surface ?? this.surface,
+      text: text ?? this.text,
+      textMuted: textMuted ?? this.textMuted,
+      border: border ?? this.border,
+      accent: accent ?? this.accent,
+      accentHover: accentHover ?? this.accentHover,
+      accentButton: accentButton ?? this.accentButton,
+      accentText: accentText ?? this.accentText,
+      onAccent: onAccent ?? this.onAccent,
+      success: success ?? this.success,
+      warning: warning ?? this.warning,
+      danger: danger ?? this.danger,
+      shadowSoft: shadowSoft ?? this.shadowSoft,
+      shadowPop: shadowPop ?? this.shadowPop,
+    );
+  }
+
+  @override
+  DreamTokens lerp(covariant DreamTokens? other, double t) {
+    if (other == null) return this;
+    return DreamTokens(
+      bg: Color.lerp(bg, other.bg, t)!,
+      bgSubtle: Color.lerp(bgSubtle, other.bgSubtle, t)!,
+      bgRaised: Color.lerp(bgRaised, other.bgRaised, t)!,
+      bgHover: Color.lerp(bgHover, other.bgHover, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      textMuted: Color.lerp(textMuted, other.textMuted, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      accentHover: Color.lerp(accentHover, other.accentHover, t)!,
+      accentButton: Color.lerp(accentButton, other.accentButton, t)!,
+      accentText: Color.lerp(accentText, other.accentText, t)!,
+      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      success: Color.lerp(success, other.success, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
+      danger: Color.lerp(danger, other.danger, t)!,
+      shadowSoft: Color.lerp(shadowSoft, other.shadowSoft, t)!,
+      shadowPop: Color.lerp(shadowPop, other.shadowPop, t)!,
+    );
+  }
+}
+
+/// The ink of every pressable control: the accent colour while it can be pressed, muted when
+/// it cannot. User story 69 asks that all pressable things share one colour, so that rule
+/// lives here once instead of being repeated (and drifted apart) in each page.
+///
+/// The colour does not change on hover. The brighter [DreamTokens.accent] looks livelier but
+/// only reaches 2.96:1 on the paper, so a hovered label would become harder to read exactly
+/// when the pointer is on it; the hover signal is [_actionWash] instead.
+WidgetStateProperty<Color?> _actionInk(DreamTokens t) =>
+    WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.disabled)) {
+        return t.textMuted.withValues(alpha: 0.45);
+      }
+      return t.accentText;
+    });
+
+/// The wash under a hovered or pressed control. It is the same accent at low alpha, so a
+/// hover is visible on the paper and on a card without introducing a second colour, and it
+/// leaves the label's contrast alone.
+WidgetStateProperty<Color?> _actionWash(DreamTokens t) =>
+    WidgetStateProperty.resolveWith((states) {
+      if (states.contains(WidgetState.disabled)) return null;
+      if (states.contains(WidgetState.pressed)) {
+        return t.accentText.withValues(alpha: 0.20);
+      }
+      if (states.contains(WidgetState.hovered) ||
+          states.contains(WidgetState.focused)) {
+        return t.accentText.withValues(alpha: 0.12);
+      }
+      return null;
+    });
+
+ThemeData buildTheme([Brightness brightness = Brightness.light]) {
+  final dark = brightness == Brightness.dark;
+  final t = dark ? DreamTokens.dark : DreamTokens.light;
+
+  final scheme = ColorScheme(
+    brightness: brightness,
+    primary: t.accent,
+    onPrimary: t.onAccent,
+    primaryContainer: t.bgRaised,
+    onPrimaryContainer: t.text,
+    secondary: t.accentHover,
+    onSecondary: t.onAccent,
+    secondaryContainer: t.bgRaised,
+    onSecondaryContainer: t.text,
+    tertiary: t.accent,
+    onTertiary: t.onAccent,
+    error: t.danger,
+    onError: t.onAccent,
+    surface: t.bg,
+    onSurface: t.text,
+    onSurfaceVariant: t.textMuted,
+    surfaceContainerLowest: t.bg,
+    surfaceContainerLow: t.bgSubtle,
+    surfaceContainer: t.bgRaised,
+    surfaceContainerHigh: t.bgHover,
+    surfaceContainerHighest: t.bgHover,
+    outline: t.border,
+    outlineVariant: t.border,
+    shadow: Colors.black,
+    scrim: Colors.black,
+    inverseSurface: t.text,
+    onInverseSurface: t.bg,
+    inversePrimary: t.accent,
+  );
+
+  const serif = TextStyle(
+    fontFamily: 'SourceSerif4',
+    fontFamilyFallback: ['Georgia', 'Times New Roman', 'serif'],
+  );
+
+  final textTheme = TextTheme(
+    displayLarge: serif.copyWith(
+      fontSize: 40,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.6,
+      height: 1.18,
+    ),
+    displaySmall: serif.copyWith(
+      fontSize: 32,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.4,
+      height: 1.2,
+    ),
+    headlineMedium: serif.copyWith(
+      fontSize: 24,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.2,
+      height: 1.25,
+    ),
+    titleLarge: const TextStyle(
+      fontSize: 18,
+      fontWeight: FontWeight.w600,
+      height: 1.35,
+    ),
+    titleMedium: const TextStyle(
+      fontSize: 15.5,
+      fontWeight: FontWeight.w600,
+      height: 1.4,
+    ),
+    labelLarge: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    bodyLarge: const TextStyle(fontSize: 16, height: 1.6),
+    bodyMedium: const TextStyle(fontSize: 15, height: 1.6),
+    bodySmall: const TextStyle(fontSize: 13, height: 1.5),
+    labelSmall: const TextStyle(fontSize: 12, height: 1.4),
+  ).apply(bodyColor: t.text, displayColor: t.text);
+
+  const inputRadius = BorderRadius.all(Radius.circular(12));
+  const buttonRadius = BorderRadius.all(Radius.circular(10));
   final inputBorder = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(6),
-    borderSide: const BorderSide(color: hairline),
+    borderRadius: inputRadius,
+    borderSide: BorderSide(color: t.border),
   );
 
   return ThemeData(
-    colorScheme: colorScheme,
-    scaffoldBackgroundColor: canvas,
-    // Spotify's own face is proprietary; the system font with the same weights and tight
-    // letter spacing is the closest that needs no font asset.
-    textTheme: (const TextTheme(
-      displayLarge: TextStyle(
-        fontSize: 32,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.8,
-        height: 1.15,
-      ),
-      displaySmall: TextStyle(
-        fontSize: 28,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.6,
-        height: 1.2,
-      ),
-      headlineMedium: TextStyle(
-        fontSize: 22,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.4,
-        height: 1.2,
-      ),
-      titleLarge: TextStyle(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
-        height: 1.3,
-      ),
-      titleMedium: TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        height: 1.3,
-      ),
-      labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-      bodyMedium: TextStyle(fontSize: 14, height: 1.5),
-      bodySmall: TextStyle(fontSize: 12, height: 1.4),
-      labelSmall: TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
-    )).apply(bodyColor: bodyText, displayColor: bodyText),
+    useMaterial3: true,
+    brightness: brightness,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: t.bg,
+    canvasColor: t.surface,
+    extensions: [t],
+    textTheme: textTheme,
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: fieldBackground,
+      fillColor: t.surface,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: inputBorder,
       enabledBorder: inputBorder,
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(6),
-        borderSide: const BorderSide(color: accentBright),
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: t.accent, width: 1.5),
       ),
-      labelStyle: const TextStyle(color: mutedText),
-      hintStyle: const TextStyle(color: mutedText),
+      errorBorder: OutlineInputBorder(
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: t.danger),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: inputRadius,
+        borderSide: BorderSide(color: t.danger, width: 1.5),
+      ),
+      labelStyle: TextStyle(color: t.textMuted),
+      hintStyle: TextStyle(color: t.textMuted),
+      prefixIconColor: t.textMuted,
+      suffixIconColor: t.textMuted,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        // Sizing stays up to the page: a Row has no width to fill, so the theme must not
-        // force the whole width. White on navy like Spotify's play button on its accent.
-        backgroundColor: accent,
-        foregroundColor: Colors.white,
+        backgroundColor: t.accentButton,
+        foregroundColor: t.onAccent,
         minimumSize: const Size(0, 44),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        elevation: 0,
+        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ).copyWith(
+        // The fill is the strongest "press me" signal there is, so it keeps the accent. The
+        // hover wash is black, not white: the label is white, so darkening the fill raises
+        // its contrast (4.5:1 to about 5.4:1) where a light wash would lower it.
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.pressed)) {
+            return Colors.black.withValues(alpha: 0.18);
+          }
+          if (states.contains(WidgetState.hovered)) {
+            return Colors.black.withValues(alpha: 0.10);
+          }
+          return null;
+        }),
       ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        side: BorderSide(color: t.border),
+        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ).copyWith(foregroundColor: _actionInk(t), overlayColor: _actionWash(t)),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: bodyText,
-        padding: EdgeInsets.zero,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        shape: const RoundedRectangleBorder(borderRadius: buttonRadius),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ).copyWith(foregroundColor: _actionInk(t), overlayColor: _actionWash(t)),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: ButtonStyle(
+        foregroundColor: _actionInk(t),
+        overlayColor: _actionWash(t),
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: fieldBackground,
-      selectedColor: accent,
-      disabledColor: fieldBackground,
-      side: const BorderSide(color: hairline),
-      labelStyle: const TextStyle(color: bodyText, fontWeight: FontWeight.w600),
-      secondaryLabelStyle: const TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.w600,
+      backgroundColor: t.bgRaised,
+      selectedColor: t.accentButton,
+      disabledColor: t.bgRaised,
+      side: BorderSide(color: t.border),
+      // A selected chip is filled with the accent, so its label has to flip to the on-accent
+      // ink; an unselected one is a pressable filter, so it carries the same action ink as
+      // every other control.
+      labelStyle: TextStyle(
+        color: WidgetStateColor.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? t.onAccent : t.accentText,
+        ),
+        fontWeight: FontWeight.w500,
       ),
-      shape: const StadiumBorder(),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(8)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      showCheckmark: true,
+      checkmarkColor: t.onAccent,
     ),
-    dividerTheme: const DividerThemeData(color: hairline, thickness: 1),
-    iconTheme: const IconThemeData(color: bodyText),
+    dividerTheme: DividerThemeData(color: t.border, thickness: 1, space: 1),
+    iconTheme: IconThemeData(color: t.text),
+    listTileTheme: ListTileThemeData(
+      textColor: t.text,
+      iconColor: t.textMuted,
+      selectedColor: t.accentText,
+      selectedTileColor: t.bgRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(8)),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+    ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: elevated,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: hairline),
+        color: t.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: t.border),
+        boxShadow: [BoxShadow(color: t.shadowPop, blurRadius: 12)],
       ),
-      textStyle: const TextStyle(color: bodyText, fontSize: 12),
+      textStyle: TextStyle(color: t.text, fontSize: 12),
+      waitDuration: const Duration(milliseconds: 450),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: elevated,
+      color: t.surface,
       surfaceTintColor: Colors.transparent,
+      elevation: 4,
+      shadowColor: t.shadowPop,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: hairline),
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: t.border),
+      ),
+      textStyle: TextStyle(color: t.text, fontSize: 15),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: t.surface,
+      modalBackgroundColor: t.surface,
+      surfaceTintColor: Colors.transparent,
+      modalBarrierColor: Colors.black.withValues(alpha: 0.35),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      showDragHandle: false,
+      elevation: 0,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: t.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 4,
+      shadowColor: t.shadowPop,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: t.border),
       ),
     ),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: t.surface,
+      contentTextStyle: TextStyle(color: t.text),
+      actionTextColor: t.accentText,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: t.border),
+      ),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: t.accent,
+      linearTrackColor: t.border,
+      circularTrackColor: t.border,
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: t.accent,
+      inactiveTrackColor: t.border,
+      thumbColor: t.accent,
+      overlayColor: t.accent.withValues(alpha: 0.12),
+      trackHeight: 3,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: t.text,
+      unselectedLabelColor: t.textMuted,
+      indicatorColor: t.accent,
+      dividerColor: Colors.transparent,
+      indicatorSize: TabBarIndicatorSize.tab,
+      labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+      unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor: WidgetStatePropertyAll(t.border),
+      radius: const Radius.circular(8),
+      thickness: const WidgetStatePropertyAll(5),
+    ),
+    visualDensity: VisualDensity.standard,
   );
 }

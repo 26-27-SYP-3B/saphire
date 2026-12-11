@@ -188,9 +188,26 @@ class PlaybackQueue {
 
   /// Records a song the player started, newest first. Only a song that was really opened
   /// belongs here — a row the player only pointed at is not something that was played.
+  /// A song that is played again moves to the front instead of appearing twice: "zuletzt"
+  /// is a list of songs, not of presses, and the newest play is the one that counts.
   void recordPlayed(QueueEntry entry) {
+    history.removeWhere((other) => _sameSong(other, entry));
     history.insert(0, entry);
     if (history.length > historyLimit) history.removeLast();
+  }
+
+  /// Whether two rows name the same song. A server row is its id. A device row has no id, so
+  /// its path names it. A browser pick has neither: the library allows two picks with the same
+  /// file name, so only the same object is the same song there.
+  static bool _sameSong(QueueEntry left, QueueEntry right) {
+    if (left.trackId >= 0 && right.trackId >= 0) {
+      return left.trackId == right.trackId;
+    }
+    final a = left.local;
+    final b = right.local;
+    if (a == null || b == null) return false;
+    if (a.path != null && b.path != null) return a.path == b.path;
+    return identical(a, b);
   }
 
   /// Moves one 1-based slot to another and renumbers what is in between, the same way a

@@ -30,20 +30,25 @@ class LibrarySidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
 
     Widget chip(String label, String? to) => Padding(
       padding: const EdgeInsets.only(right: 6, bottom: 6),
       child: InkWell(
         onTap: to == null ? null : () => _go(context, to),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: fieldBackground,
-            border: Border.all(color: hairline),
-            borderRadius: BorderRadius.circular(20),
+            color: t.bgRaised,
+            borderRadius: BorderRadius.circular(8),
           ),
-          child: Text(label, style: theme.textTheme.labelSmall),
+          child: Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
     );
@@ -54,7 +59,11 @@ class LibrarySidebar extends StatelessWidget {
         ListTile(
           dense: true,
           contentPadding: const EdgeInsets.only(right: 10),
-          leading: const TrackArt(size: 38, icon: Icons.queue_music),
+          leading: TrackArt(
+            size: 38,
+            icon: Icons.queue_music,
+            label: playlist.name,
+          ),
           title: Text(
             playlist.name,
             maxLines: 1,
@@ -67,7 +76,11 @@ class LibrarySidebar extends StatelessWidget {
         ListTile(
           dense: true,
           contentPadding: const EdgeInsets.only(right: 10),
-          leading: const TrackArt(size: 38, icon: Icons.queue_music),
+          leading: TrackArt(
+            size: 38,
+            icon: Icons.queue_music,
+            label: playlist.name,
+          ),
           title: Text(
             playlist.name,
             maxLines: 1,
@@ -99,17 +112,17 @@ class LibrarySidebar extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.library_books,
                           size: 22,
-                          color: mutedText,
+                          color: DreamTokens.of(context).accent,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
                             'Deine Bibliothek',
                             style: theme.textTheme.titleMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
+                              color: scheme.onSurface,
                             ),
                           ),
                         ),
@@ -129,10 +142,13 @@ class LibrarySidebar extends StatelessWidget {
                     height: 40,
                     child: InkWell(
                       onTap: () => _go(context, '/playlists?create=1'),
-                      borderRadius: BorderRadius.circular(20),
-                      child: const Align(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Align(
                         alignment: Alignment.centerRight,
-                        child: Icon(Icons.add, color: mutedText),
+                        child: Icon(
+                          Icons.add,
+                          color: DreamTokens.of(context).textMuted,
+                        ),
                       ),
                     ),
                   ),

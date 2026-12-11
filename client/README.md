@@ -1,7 +1,8 @@
 # Saphire Client
 
 The Flutter app for Saphire: it streams the songs of a Saphire server and plays the audio files
-on the device. The layout follows Spotify, with marine blue where Spotify has green.
+on the device. The layout follows Spotify, in the warm paper-and-terracotta palette of the house
+style: a page, one accent colour, and no gradients.
 
 ## Running
 
@@ -13,7 +14,8 @@ flutter run
 The server address is asked for on the first start and kept on the device. For a phone the default
 `127.0.0.1` is the phone itself, so enter the LAN address of the development machine in the setup
 (for the Android emulator that is `10.0.2.2`). The same address can be changed later under
-Einstellungen.
+Einstellungen. The first start also offers "Weiter ohne Server": the app then opens without an
+account and plays only the files on the device.
 
 ```bash
 flutter analyze
@@ -23,8 +25,9 @@ flutter build apk --release
 
 ## What the app does
 
-- **Home** – greeting, a search over the library the app read, local songs, and an upload button
-  that sends files to the shared server library.
+- **Home** – a greeting that names the account only when there is one, "Zuletzt gespielte Songs"
+  (the songs the player opened, newest first, a tap puts one back on), "Deine Alben", and a search
+  over the library the app read. Adding songs is the library's job, so it is not repeated here.
 - **Suche** – one field over the server library and the songs on this device.
 - **Bibliothek** – the Spotify library: filter chips (Playlists, Alben, Künstler*innen, Lokal), the
   list/grid switch, sort and metadata filters, a right-click menu on a row, and a "+" that creates
@@ -36,10 +39,11 @@ flutter build apk --release
   "Als Nächstes aus: <Quelle>", with drag and drop to reorder and swipe or the menu to remove.
 - **Player** – a mini player above the phone navigation and a desktop bar across the bottom, both
   over one shared queue and one audio player. The full player has a cover, heart, seek line,
-  shuffle/previous/play/next/repeat, queue, share and device sheet; swiping down closes it.
+  shuffle/previous/play/next/repeat and a compact queue; swiping down closes it. The desktop bar
+  adds volume; on a phone the device's volume buttons set it.
 - **Lokale Songs** – mp3, flac, m4a and the other formats `audio_metadata_reader` understands are
   read with their title, artist, album, genre, year, length and cover. The file stays where it is;
-  the app stores its path and metadata, never a copy.
+  the app stores its path and metadata, never a copy. They are added in the library's "+" sheet.
 
 ## Layout
 
@@ -47,8 +51,9 @@ flutter build apk --release
   800 px, the bottom navigation on a phone, the queue column or drop-up, and the player.
 - `PlayerBar` and `PlayerView` are two views of the same `QueuePlayer`; the app creates exactly one
   queue and one player in `main.dart`.
-- Colors live in `lib/app/theme.dart`; a widget takes its colors from the `ColorScheme` or the
-  palette constants there.
+- Colors live in `lib/app/theme.dart`. Anything pressable is painted in the one action colour,
+  with a hover that brightens it and a wash under it; body text uses the text colours. A widget
+  must not hard-code a button's colours — the button themes carry them.
 - One `Track` (`lib/shared/domain/track.dart`) represents a server song and a device song; its
   `source` says which. `QueueEntry` adds the queue position and is what the player reads.
 
@@ -57,7 +62,9 @@ flutter build apk --release
 - Likes (the heart) are kept for the running session only: there is no favourites endpoint yet.
 - The queue order move is device state until the server has a reorder endpoint (api-docs.md,
   Upcoming).
-- There is no device selection endpoint; the device sheet names the current device and says that
-  no other one is connected.
-- Reading the tags of a large folder happens on the UI isolate; a folder import of hundreds of
-  files can pause briefly.
+- There is no device selection endpoint: playback always happens on the device that sends the
+  request.
+- Search filters the library the app read once; there is no search endpoint yet (api-docs.md,
+  Upcoming), so a library changed on the server is only seen when the library is read again.
+- A local file's tags are read once when the song is added and stored with it; a later tag edit
+  is not picked up.

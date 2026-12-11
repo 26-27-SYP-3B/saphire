@@ -14,6 +14,7 @@ class TrackArt extends StatelessWidget {
     this.size = 48,
     this.radius = 6,
     this.icon = Icons.music_note,
+    this.label,
   });
 
   final Uint8List? cover;
@@ -21,18 +22,46 @@ class TrackArt extends StatelessWidget {
   final double radius;
   final IconData icon;
 
+  /// What the tile stands for. Without a cover the first character becomes a monogram, so a
+  /// library of untagged songs does not look like one repeated note icon.
+  final String? label;
+
   @override
   Widget build(BuildContext context) {
     final image = cover;
+    final t = DreamTokens.of(context);
+    final name = label?.trim() ?? '';
+    final initial = name.isEmpty ? null : String.fromCharCode(name.runes.first);
+    // A stable warm tint per name, so two album tiles do not look the same. The accent is
+    // already the app's one colour; a low blend keeps the grid quiet.
+    final tint =
+        0.06 +
+        (name.codeUnits.fold<int>(0, (sum, unit) => sum + unit) % 5) * 0.02;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: Container(
         width: size,
         height: size,
-        color: fieldBackground,
+        decoration: BoxDecoration(
+          color: Color.alphaBlend(t.accent.withValues(alpha: tint), t.bgRaised),
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: t.border),
+        ),
         child: image == null
-            ? Icon(icon, size: size * 0.42, color: mutedText)
+            ? initial == null
+                  ? Icon(icon, size: size * 0.42, color: t.textMuted)
+                  : Center(
+                      child: Text(
+                        initial.toUpperCase(),
+                        style: Theme.of(context).textTheme.displaySmall
+                            ?.copyWith(
+                              fontSize: size * 0.4,
+                              color: t.accentText,
+                              height: 1,
+                            ),
+                      ),
+                    )
             : Image.memory(
                 image,
                 fit: BoxFit.cover,
@@ -41,7 +70,7 @@ class TrackArt extends StatelessWidget {
                     .round(),
                 // A stored cover that cannot be decoded shows the mark, not an exception.
                 errorBuilder: (context, error, stack) =>
-                    Icon(icon, size: size * 0.42, color: mutedText),
+                    Icon(icon, size: size * 0.42, color: t.textMuted),
               ),
       ),
     );
@@ -70,8 +99,11 @@ class SourceBadge extends StatelessWidget {
       ),
       child: Text(
         local ? 'Lokal' : 'Server',
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: local ? scheme.primary : scheme.onSurfaceVariant),
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: local
+              ? DreamTokens.of(context).accentText
+              : scheme.onSurfaceVariant,
+        ),
       ),
     );
   }

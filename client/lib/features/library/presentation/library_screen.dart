@@ -9,8 +9,10 @@ import '../../../core/storage/session_store.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/utils/pick_audio.dart';
 import '../../../shared/domain/track.dart';
+import '../../../shared/utils/snack.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../../shared/widgets/app_shell.dart';
+import '../../../shared/widgets/dream.dart';
 import '../../../shared/widgets/track_art.dart';
 import '../../playlists/data/playlist_repository.dart';
 import '../../playlists/domain/playlist.dart';
@@ -99,6 +101,8 @@ class LibraryScreen extends StatefulWidget {
     this.localLibrary,
     this.initialTrackId,
     this.initialView,
+    this.initialAlbum,
+    this.initialArtist,
   });
 
   final LibraryRepository library;
@@ -126,6 +130,11 @@ class LibraryScreen extends StatefulWidget {
   /// The chip a link picked: `albums`, `artists`, `local` or `playlists`. Null opens the songs.
   final String? initialView;
 
+  /// An album or artist a link picked. The songs view opens with that filter applied, which is
+  /// what a search result or a home card means when it names a collection.
+  final String? initialAlbum;
+  final String? initialArtist;
+
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
@@ -137,6 +146,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   late final LocalLibrary _local = widget.localLibrary ?? LocalLibrary();
 
   String _sort = sortKeys.first;
+  bool _sortAscending = true;
   LibraryView _view = LibraryView.songs;
   bool _grid = false;
   List<Track> _tracks = [];
@@ -181,6 +191,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       'local' => LibraryView.local,
       _ => LibraryView.songs,
     };
+    final album = widget.initialAlbum?.trim();
+    final artist = widget.initialArtist?.trim();
+    if (album != null && album.isNotEmpty) {
+      _view = LibraryView.songs;
+      _filters['Album'] = {album};
+    } else if (artist != null && artist.isNotEmpty) {
+      _view = LibraryView.songs;
+      _filters['Interpret'] = {artist};
+    }
     if (!_settings.localMode) {
       _load();
       _loadPlaylists();
@@ -354,7 +373,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _control(Future<void> Function() action) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      // A failed read keeps its retry; every other message belongs to the action before.
+      if (!_noteIsReadError) _note = null;
+    });
     try {
       await action();
     } on QueueException catch (error) {
@@ -383,17 +406,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await widget.player.playCurrent();
   });
 
+  /// Plays the library through the shared queue. The queue endpoint has a library source, so
+  /// this is one request for the whole list, not one append per song.
+  ///
+  /// The server answers that source in id order; the page shows another order. The mirror is
+  /// rearranged to what is on screen before it starts, so the first song is the one the person
+  /// sees first. The server order stays what it is — reordering has no endpoint yet — but this
+  /// device plays the visible order.
+  Future<void> _playAll({bool shuffle = false}) => _control(() async {
+    final visible = _visible();
+    final serverTracks = [
+      for (final track in visible)
+        if (!track.isLocal) track,
+    ];
+    final localOnly = _settings.localMode || _view == LibraryView.local;
+    final localTracks = [
+      for (final track in visible)
+        if (track.isLocal) track.toLocalTrack(),
+    ];
+
+    if (localOnly || serverTracks.isEmpty) {
+      if (localTracks.isEmpty) {
+        if (mounted) {
+          setState(() => _note = 'Die Bibliothek ist noch leer.');
+        }
+        return;
+      }
+      final order = [...localTracks];
+      if (shuffle) order.shuffle();
+      _local.setQueue(order, fromName: QueueSource.library().describe());
+      widget.player.shuffle = shuffle;
+      await widget.player.playLocalQueue(order);
+      return;
+    }
+
+    final source = await widget.queues.fill(QueueSource.library());
+    final byId = {for (final entry in source) entry.trackId: entry};
+    final ordered = <QueueEntry>[
+      for (final track in serverTracks) ?byId.remove(track.id),
+      // A row the page does not show (a read that raced the play) is still in the queue.
+      ...byId.values,
+    ];
+    if (shuffle) ordered.shuffle();
+    widget.queue.fill(ordered, fromName: QueueSource.library().describe());
+    widget.player.shuffle = shuffle;
+    await widget.player.playCurrent();
+  });
+
   Future<void> _addToQueue(Track track) => _control(() async {
     if (track.isLocal) {
       _local.addToQueue(track.toLocalTrack());
       await widget.player.syncLocalQueue(_local.queue);
       if (mounted) {
-        setState(() => _note = '${track.title} in die Warteschlange gelegt.');
+        showAppSnack(context, '${track.title} in die Warteschlange gelegt.');
       }
       return;
     }
     final entry = await widget.queues.append(track.id);
-    if (mounted) widget.queue.append(entry.asManual());
+    if (!mounted) return;
+    widget.queue.append(entry.asManual());
+    showAppSnack(context, '${track.title} in die Warteschlange gelegt.');
   });
 
   Future<void> _addToPlaylist(Track track, String? value) async {
@@ -419,8 +491,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (playlist == null) return;
         _local.addToPlaylist(playlist, track.toLocalTrack());
         if (mounted) {
-          setState(
-            () => _note = 'Song zur Playlist „${playlist!.name}“ hinzugefügt.',
+          showAppSnack(
+            context,
+            'Song zur Playlist „${playlist.name}“ hinzugefügt.',
           );
         }
         return;
@@ -435,9 +508,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       final song = await widget.playlists.addSong(id, track.id);
       if (mounted) {
-        setState(
-          () => _note =
-              'Song an Position ${song.position} zur Playlist hinzugefügt.',
+        showAppSnack(
+          context,
+          'Song an Position ${song.position} zur Playlist hinzugefügt.',
         );
       }
     });
@@ -456,7 +529,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   String _filterValue(Track track, String category) => switch (category) {
     'Interpret' =>
       track.artist.trim().isEmpty ? unknownFilter : track.artist.trim(),
-    'Album' => track.album.isEmpty ? unknownFilter : track.album,
+    'Album' => track.album.trim().isEmpty ? unknownFilter : track.album.trim(),
     'Genre' => track.genre.isEmpty ? unknownFilter : track.genre,
     _ => track.year == 0 ? unknownFilter : '${track.year}',
   };
@@ -595,7 +668,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           return byTitle != 0 ? byTitle : a.id.compareTo(b.id);
         });
     }
-    return rows;
+    return _sortAscending ? rows : rows.reversed.toList();
   }
 
   /// The groups of the album and artist views. The songs are the same ones the list shows, so
@@ -604,7 +677,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final groups = <String, _Group>{};
     for (final track in _all()) {
       final name = switch (view) {
-        LibraryView.albums => track.album.isEmpty ? unknownFilter : track.album,
+        LibraryView.albums =>
+          track.album.trim().isEmpty ? unknownFilter : track.album.trim(),
         _ => _artistOf(track).isEmpty ? unknownFilter : _artistOf(track),
       };
       groups.putIfAbsent(name, () => _Group(name)).add(track);
@@ -637,6 +711,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final rows = _visible();
     final total = _tracks.length + _local.tracks.length;
     final shownTotal = _view == LibraryView.local
@@ -656,6 +731,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // A phone keeps only the view chips above the list; the sort is a menu-shaped control on
     // Spotify's phone library too, and the chips would push the first songs below the fold.
     final phone = MediaQuery.sizeOf(context).width < 600;
+    final countLabel = !_loading && shownTotal > 0
+        ? (songsView
+              ? (!filtering && !searching
+                    ? '$shownTotal Songs'
+                    : '${rows.length} von $shownTotal Songs passen '
+                          '${filtering && searching
+                              ? 'zu Suche und Filter'
+                              : filtering
+                              ? 'zu den Filtern'
+                              : 'zur Suche'}')
+              : _view == LibraryView.playlists
+              ? '${_playlists.length + _local.playlists.length} Playlists'
+              : '${_groups(_view).length} ${_view == LibraryView.albums ? 'Alben' : 'Künstler*innen'}')
+        : null;
 
     return AppShell(
       selected: '/library',
@@ -678,42 +767,101 @@ class _LibraryScreenState extends State<LibraryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 4 : 16, 24, 0),
                   child: Row(
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Bibliothek',
-                              style: theme.textTheme.displaySmall,
-                            ),
-                            const SizedBox(height: 4),
-                            if (!_loading && shownTotal > 0)
-                              Text(
-                                songsView
-                                    ? (!filtering && !searching
-                                          ? '$shownTotal Songs'
-                                          : '${rows.length} von $shownTotal Songs passen '
-                                                '${filtering && searching
-                                                    ? 'zu Suche und Filter'
-                                                    : filtering
-                                                    ? 'zu den Filtern'
-                                                    : 'zur Suche'}')
-                                    : _view == LibraryView.playlists
-                                    ? '${_playlists.length + _local.playlists.length} Playlists'
-                                    : '${_groups(_view).length} ${_view == LibraryView.albums ? 'Alben' : 'Künstler*innen'}',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                        child: phone
+                            ? Row(
+                                children: [
+                                  Flexible(
+                                    flex: 3,
+                                    child: Text(
+                                      'Bibliothek',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.headlineMedium,
+                                    ),
+                                  ),
+                                  if (countLabel != null) ...[
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      flex: 2,
+                                      child: Text(
+                                        countLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  DreamTitle('Bibliothek'),
+                                  if (countLabel != null) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      countLabel,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                          ],
-                        ),
                       ),
+                      if (songsView && !phone && !filtering && !searching) ...[
+                        if (MediaQuery.sizeOf(context).width >= 1100)
+                          FilledButton.icon(
+                            onPressed: rows.isEmpty || _busy
+                                ? null
+                                : () => _playAll(),
+                            icon: const Icon(Icons.play_arrow, size: 18),
+                            label: const Text('Abspielen'),
+                          )
+                        else
+                          IconButton.filled(
+                            tooltip: 'Alle Songs abspielen',
+                            // A filled icon button sits on the accent fill, so its icon is the
+                            // on-accent ink; the theme's action ink would be terracotta on
+                            // terracotta. The widget's own style wins over the theme.
+                            style: IconButton.styleFrom(
+                              foregroundColor: t.onAccent,
+                            ),
+                            onPressed: rows.isEmpty || _busy
+                                ? null
+                                : () => _playAll(),
+                            icon: const Icon(Icons.play_arrow),
+                          ),
+                        IconButton.filledTonal(
+                          tooltip: 'Zufällig abspielen',
+                          onPressed: rows.isEmpty || _busy
+                              ? null
+                              : () => _playAll(shuffle: true),
+                          icon: const Icon(Icons.shuffle, size: 18),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       if (!_settings.localMode &&
                           MediaQuery.sizeOf(context).width >= 600)
                         FilledButton.tonal(
+                          // A tonal button reads as secondary; without its own fill the
+                          // filled-button theme would paint it in the same accent as Play.
+                          // Its label is the action ink like every other pressable thing.
+                          style: FilledButton.styleFrom(
+                            backgroundColor: t.bgRaised,
+                            foregroundColor: t.accentText,
+                            // The filled theme washes the accent fill black on hover; on this
+                            // raised fill that is invisible, so the button carries the ink wash.
+                            overlayColor: t.text.withValues(alpha: 0.08),
+                          ),
                           onPressed: _loading || _picking || _uploading
                               ? null
                               : _upload,
@@ -722,7 +870,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ),
                         ),
                       const SizedBox(width: 8),
-                      IconButton.filled(
+                      IconButton.filledTonal(
                         tooltip: 'Hinzufügen',
                         onPressed: _showAddSheet,
                         icon: const Icon(Icons.add),
@@ -731,16 +879,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 4 : 16, 24, 0),
                   child: Row(
                     children: [
                       Expanded(
                         child: TextField(
                           controller: _search,
+                          textInputAction: TextInputAction.search,
                           onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             hintText: 'Songs suchen',
-                            prefixIcon: Icon(Icons.search, size: 18),
+                            isDense: true,
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            suffixIcon: _search.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Suche leeren',
+                                    onPressed: () {
+                                      _search.clear();
+                                      setState(() {});
+                                    },
+                                    icon: const Icon(Icons.close, size: 18),
+                                  ),
                           ),
                         ),
                       ),
@@ -773,11 +933,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onPressed: () => setState(() => _grid = !_grid),
                         icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
                       ),
+                      if (songsView && !phone)
+                        IconButton(
+                          tooltip: 'Sortierung umdrehen',
+                          onPressed: () =>
+                              setState(() => _sortAscending = !_sortAscending),
+                          // One icon for both directions: "Hinzugefügt am" starts newest
+                          // first, so an up/down arrow would lie for one of the keys.
+                          icon: const Icon(Icons.swap_vert, size: 20),
+                        ),
                     ],
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                  padding: EdgeInsets.fromLTRB(24, phone ? 4 : 12, 24, 0),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -794,7 +963,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 if (songsView && _filters.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                    padding: EdgeInsets.fromLTRB(24, phone ? 2 : 10, 24, 0),
                     child: Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -861,7 +1030,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           else if (_view == LibraryView.albums || _view == LibraryView.artists)
             SliverList(delegate: SliverChildListDelegate(_groupChildren(_view)))
           else
-            ..._songSlivers(rows, searching, filtering),
+            ..._songSlivers(rows, filtering),
         ],
       ),
     );
@@ -869,9 +1038,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// The song view as lazy slivers. The list and the grid both build only the rows on screen,
   /// so a cover is decoded when its row becomes visible, not when the page opens.
-  List<Widget> _songSlivers(List<Track> rows, bool searching, bool filtering) {
+  List<Widget> _songSlivers(List<Track> rows, bool filtering) {
     if (rows.isEmpty) {
-      return [SliverToBoxAdapter(child: _empty(searching, filtering))];
+      return [SliverToBoxAdapter(child: _empty(filtering))];
     }
 
     if (_grid) {
@@ -938,19 +1107,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
       selected: picked,
       child: InkWell(
         onTap: () => setState(() => _sort = key),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: picked ? scheme.primary : fieldBackground,
-            border: Border.all(color: picked ? scheme.primary : scheme.outline),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Text(
-            key,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: picked ? scheme.onPrimary : scheme.onSurfaceVariant,
+            color: picked
+                ? DreamTokens.of(context).accentButton
+                : DreamTokens.of(context).bgRaised,
+            border: Border.all(
+              color: picked
+                  ? DreamTokens.of(context).accentButton
+                  : scheme.outline,
             ),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (picked) ...[
+                Icon(Icons.check, size: 14, color: scheme.onPrimary),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                key,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: picked ? scheme.onPrimary : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -991,7 +1175,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// row can be tapped, so playing a song does not need the small icon.
   Widget _songRow(Track track) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final local = widget.player.localCurrent;
     final current = track.isLocal
         ? local != null &&
@@ -1007,13 +1191,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color: current ? scheme.surfaceContainer : null,
+          color: current ? t.bgRaised : null,
           border: Border(
             left: BorderSide(
-              color: current ? scheme.primary : Colors.transparent,
+              color: current ? t.accent : Colors.transparent,
               width: 2,
             ),
-            bottom: const BorderSide(color: hairline),
+            bottom: BorderSide(color: t.border),
           ),
         ),
         child: Row(
@@ -1021,7 +1205,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             IconButton(
               tooltip: 'Abspielen',
               onPressed: _busy ? null : () => _play(track),
-              icon: TrackArt(cover: track.cover, size: 44),
+              icon: TrackArt(cover: track.cover, size: 44, label: track.title),
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -1030,11 +1214,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 children: [
                   Row(
                     children: [
+                      if (current) ...[
+                        Icon(Icons.graphic_eq, size: 16, color: t.accentText),
+                        const SizedBox(width: 6),
+                      ],
                       Flexible(
                         child: Text(
                           track.title,
                           style: theme.textTheme.labelLarge?.copyWith(
-                            color: current ? scheme.primary : null,
+                            color: current ? t.accentText : null,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1049,7 +1237,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Text(
                     artist,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                      color: t.textMuted,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1059,9 +1247,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             Text(
               durationOf(track),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: theme.textTheme.bodySmall?.copyWith(color: t.textMuted),
             ),
             const SizedBox(width: 8),
             _menu(track),
@@ -1074,38 +1260,48 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _songCard(Track track) {
     final theme = Theme.of(context);
 
-    return InkWell(
-      onTap: _busy ? null : () => _play(track),
-      onSecondaryTapDown: (details) =>
-          _contextMenu(details.globalPosition, track),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => TrackArt(
-                cover: track.cover,
-                size: constraints.maxWidth,
-                radius: 8,
+    return DreamCard(
+      radius: 16,
+      padding: const EdgeInsets.all(10),
+      child: InkWell(
+        onTap: _busy ? null : () => _play(track),
+        borderRadius: BorderRadius.circular(12),
+        onSecondaryTapDown: (details) =>
+            _contextMenu(details.globalPosition, track),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => TrackArt(
+                  cover: track.cover,
+                  size: constraints.maxWidth,
+                  radius: 12,
+                  label: track.title,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            track.title,
-            style: theme.textTheme.labelLarge,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Text(
-            track.isLocal
-                ? 'Lokal'
-                : (_artistOf(track).isEmpty ? unknownValue : _artistOf(track)),
-            style: theme.textTheme.bodySmall?.copyWith(color: mutedText),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
+            const SizedBox(height: 9),
+            Text(
+              track.title,
+              style: theme.textTheme.labelLarge,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              track.isLocal
+                  ? 'Lokal'
+                  : (_artistOf(track).isEmpty
+                        ? unknownValue
+                        : _artistOf(track)),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: DreamTokens.of(context).textMuted,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1206,11 +1402,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Widget> _playlistChildren() {
     final local = [for (final playlist in _local.playlists) playlist];
     if (_playlists.isEmpty && local.isEmpty) {
-      return [
-        _emptyMessage(
-          'Noch keine Playlist. Eine Playlist gehört dir, nicht der geteilten Bibliothek.',
-        ),
-      ];
+      return [_emptyMessage('Noch keine Playlist.')];
     }
 
     if (_grid) {
@@ -1265,6 +1457,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 size: constraints.maxWidth,
                 radius: 8,
                 icon: Icons.queue_music,
+                label: name,
               ),
             ),
           ),
@@ -1278,7 +1471,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Text(
             subtitle,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: mutedText),
+                ?.copyWith(color: DreamTokens.of(context).textMuted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1299,7 +1492,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         subtitle,
-        style: theme.textTheme.bodySmall?.copyWith(color: mutedText),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: DreamTokens.of(context).textMuted,
+        ),
       ),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
@@ -1324,6 +1519,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             cover: group.cover,
             size: 48,
             icon: view == LibraryView.albums ? Icons.album : Icons.person,
+            label: group.name,
           ),
           title: Text(group.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
@@ -1331,7 +1527,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? '${group.subtitle} · ${group.tracks.length} Songs'
                 : '${group.tracks.length} Songs',
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: mutedText),
+                ?.copyWith(color: DreamTokens.of(context).textMuted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1354,6 +1550,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 size: constraints.maxWidth,
                 radius: 8,
                 icon: view == LibraryView.albums ? Icons.album : Icons.person,
+                label: group.name,
               ),
             ),
           ),
@@ -1367,7 +1564,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Text(
             group.subtitle,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: mutedText),
+                ?.copyWith(color: DreamTokens.of(context).textMuted),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1441,63 +1638,65 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) {
     final theme = Theme.of(context);
 
-    return Container(
+    return DreamCard(
       margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(12),
-      constraints: const BoxConstraints(maxHeight: 320),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainer,
-        border: Border.all(color: theme.colorScheme.outline),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final category in filterKeys)
-                    if ((options[category] ?? const []).isNotEmpty) ...[
-                      Text(category, style: theme.textTheme.labelLarge),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final value in options[category]!)
-                            FilterChip(
-                              key: ValueKey('filter-$category-$value'),
-                              label: Text(value),
-                              selected:
-                                  selected[category]?.contains(value) ?? false,
-                              onSelected: (_) => onToggle(category, value),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                ],
+      radius: 16,
+      padding: const EdgeInsets.all(14),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 320),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final category in filterKeys)
+                      if ((options[category] ?? const []).isNotEmpty) ...[
+                        Text(category, style: theme.textTheme.labelLarge),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final value in options[category]!)
+                              FilterChip(
+                                key: ValueKey('filter-$category-$value'),
+                                label: Text(value),
+                                selected:
+                                    selected[category]?.contains(value) ??
+                                    false,
+                                onSelected: (_) => onToggle(category, value),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                  ],
+                ),
               ),
             ),
-          ),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              if (showReset)
-                TextButton(
-                  onPressed: selected.isEmpty ? null : onReset,
-                  child: const Text('Filter zurücksetzen'),
-                ),
-              if (onApply != null)
-                FilledButton(onPressed: onApply, child: const Text('Anwenden')),
-            ],
-          ),
-        ],
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (showReset)
+                  TextButton(
+                    onPressed: selected.isEmpty ? null : onReset,
+                    child: const Text('Filter zurücksetzen'),
+                  ),
+                if (onApply != null)
+                  FilledButton(
+                    onPressed: onApply,
+                    child: const Text('Anwenden'),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1540,7 +1739,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _empty(bool searching, bool filtering) {
+  Widget _empty(bool filtering) {
     final theme = Theme.of(context);
     final emptyLibrary = _tracks.isEmpty && _local.tracks.isEmpty;
 
@@ -1551,13 +1750,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         children: [
           if (_note == null) ...[
             Text(
-              emptyLibrary
-                  ? (_settings.localMode
-                        ? 'Die Bibliothek ist noch leer. Füge auf der Startseite lokale Songs hinzu.'
-                        : 'Die Bibliothek ist noch leer. Lade einen Song hoch, um sie zu füllen.')
-                  : filtering
-                  ? 'Keine Songs gefunden.'
-                  : 'Keine Songs passen zur Suche.',
+              emptyLibrary ? 'Noch keine Songs.' : 'Keine Songs gefunden.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

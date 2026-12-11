@@ -1,5 +1,5 @@
 use axum::extract::{Request, State};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{http::StatusCode, response::Response, Router};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -87,7 +87,7 @@ pub fn find_stream(conn: &rusqlite::Connection, token: &str) -> Result<(), Failu
         Err(err) => return Err(err),
     };
 
-    if clock::unix_now() > expires_at {
+    if clock::unix_now() >= expires_at {
         conn.execute("DELETE FROM stream_session WHERE token_hash = ?1", (&token_hash,))
             .map_err(db::failure)?;
         return Err(Failure::SessionNotFound);
@@ -158,7 +158,7 @@ pub fn find(conn: &rusqlite::Connection, token: &str) -> Result<Session, Failure
         Err(err) => return Err(err),
     };
 
-    if clock::unix_now() > row.expires_at {
+    if clock::unix_now() >= row.expires_at {
         conn.execute("DELETE FROM session WHERE token_hash = ?1", (&row.token_hash,))
             .map_err(db::failure)?;
         return Err(Failure::SessionNotFound);
@@ -176,7 +176,17 @@ pub fn find(conn: &rusqlite::Connection, token: &str) -> Result<Session, Failure
 /// connection.
 pub fn bearer(req: &Request) -> Option<String> {
     let auth = req.headers().get("authorization")?.to_str().ok()?;
-    Some(auth.strip_prefix("Bearer ")?.to_string())
+    // The scheme is case-insensitive in HTTP, and a client that writes `bearer` means the same
+    // thing. Only the token itself is exact.
+    let (scheme, token) = auth.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return None;
+    }
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    Some(token.to_string())
 }
 
 /// Resolves a session token to the user the session belongs to. Every protected endpoint answers
@@ -237,6 +247,48 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     }
 }
 
+/// Ends the session the presented token belongs to. Without this a token that leaked out of a
+/// client would stay usable for its whole 24 h, because nothing on the server could take it
+/// back: the client dropping it is not a revocation.
+///
+/// The stream token is a separate secret with the same lifetime, and the session row does not
+/// name it. It is dropped by the client along with the session; a URL that already leaked keeps
+/// working until the row expires, which is the cost of keeping the two secrets apart.
+pub async fn handle_logout(State(state): State<AppState>, req: Request) -> Response {
+    let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
+    if !ok {
+        return respond::rate_limited("too many requests from this address, try again later", retry);
+    }
+
+    // The caller is resolved first, so a missing or unknown token answers the same 401 a
+    // protected endpoint gives instead of pretending the session ended.
+    let token = match bearer(&req) {
+        Some(token) => token,
+        None => return respond::answer(&Failure::MissingAuthHeader, "could not load session"),
+    };
+    if let Err(response) = caller(&state, Some(token.clone())).await {
+        return response;
+    }
+
+    let hash = hash_token(&token);
+    let ended = db::call(&state.db, move |conn| {
+        // The session is the only thing that has to go: the stream rows are dropped by the
+        // client that owns them, and another device's media is not this device's logout.
+        conn.execute("DELETE FROM session WHERE token_hash = ?1", (&hash,))
+            .map_err(db::failure)?;
+        Ok(())
+    })
+    .await;
+
+    match ended {
+        Ok(()) => respond::no_content(),
+        Err(err) => respond::answer(&err, "could not end session"),
+    }
+}
+
 pub fn routes(state: AppState) -> Router {
-    Router::new().route("/api/session", get(handle)).with_state(state)
+    Router::new()
+        .route("/api/session", get(handle))
+        .route("/api/logout", post(handle_logout))
+        .with_state(state)
 }

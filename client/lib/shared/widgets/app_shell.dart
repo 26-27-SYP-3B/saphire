@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../app/theme.dart';
 import '../../core/storage/session_store.dart';
 
 import '../../features/library/data/library_repository.dart';
@@ -11,11 +13,13 @@ import '../../features/player/presentation/player_view.dart';
 import '../../features/player/presentation/queue_panel.dart';
 import '../../features/playlists/data/playlist_repository.dart';
 import '../../features/playlists/domain/playlist.dart';
+import 'dream.dart';
 import 'library_sidebar.dart';
 import 'nav_bar.dart';
 import 'now_playing_header.dart';
 import 'player_bar.dart';
 import 'saphire_logo.dart';
+import 'shortcut_help.dart';
 
 /// The frame every signed-in page draws: the navigation (a sidebar on a wide window, the row at
 /// the bottom of a phone), the page in the middle, the queue on the right where there is room,
@@ -77,9 +81,15 @@ class AppShell extends StatefulWidget {
   /// them hands in nothing and the sidebar simply lists no server playlist.
   final List<Playlist> sidebarPlaylists;
 
-  static const double sidebarWidth = 248;
-  static const double queueWidth = 360;
+  static const double sidebarWidth = 264;
+  static const double queueWidth = 340;
   static const double wideAt = 800;
+
+  /// The edge every page starts and ends at. A page's header and the content below it read
+  /// this one number, so the search field, the greeting and the rows share a left edge instead
+  /// of drifting a few pixels apart (user story 71).
+  static double gutter(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= wideAt ? 24 : 16;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -101,30 +111,101 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Space is a player shortcut only while the focus is not in a text field. A search field
+  /// must be able to receive a space as a character, not start or stop a song.
+  bool _typing() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null) return false;
+    final context = focus.context;
+    if (context == null) return false;
+    if (context.widget is EditableText || context.widget is TextField) {
+      return true;
+    }
+    var editing = false;
+    context.visitAncestorElements((element) {
+      if (element.widget is EditableText || element.widget is TextField) {
+        editing = true;
+        return false;
+      }
+      return true;
+    });
+    return editing;
+  }
+
+  /// A shortcut must not fire while the person is typing, and not while a dialog or a menu
+  /// owns the screen: the keys there belong to that surface.
+  bool _shortcutsAllowed() {
+    if (_typing()) return false;
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  void _shortcut(VoidCallback action) {
+    // Volume and like change the player without a stream event, so the frame that shows
+    // them would keep the old icon while paused without this rebuild.
+    if (_shortcutsAllowed()) setState(action);
+  }
+
+  bool get _hasTrack =>
+      widget.player.queue.current != null || widget.player.localCurrent != null;
+
+  void _seekBy(int seconds) {
+    if (widget.player.duration == Duration.zero) return;
+    if (widget.player.queue.current == null &&
+        widget.player.localCurrent == null) {
+      return;
+    }
+    widget.player.skip(Duration(seconds: seconds));
+  }
+
+  void _changeVolume(double by) {
+    final next = (widget.player.volume + by).clamp(0.0, 1.0).toDouble();
+    widget.player.setVolume(next);
+  }
+
+  void _toggleQueue() => setState(() {
+    _playerOpen = false;
+    _queueOpen = !_queueOpen;
+  });
+
+  void _openPlayer() {
+    if (MediaQuery.sizeOf(context).width >= AppShell.wideAt) {
+      // A desktop has no full-screen card; the player is the column on the right.
+      setState(() {
+        _queueOpen = true;
+        _playerOpen = false;
+      });
+    } else {
+      setState(() {
+        _playerOpen = true;
+        _queueOpen = false;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final t = DreamTokens.of(context);
     final localLibrary = widget.localLibrary ?? LocalLibrary();
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= AppShell.wideAt;
 
-        Widget content = widget.child;
         // The full-screen player is a phone view. A desktop has the right column instead, so a
         // window that grew wide while the player was open simply shows the page again.
-        if (_playerOpen && !wide) {
-          content = PlayerView(
-            player: widget.player,
-            onQueueOpen: () => setState(() {
-              _playerOpen = false;
-              _queueOpen = true;
-            }),
-            onClose: () => setState(() => _playerOpen = false),
-          );
-        }
+        final fullscreenPlayer = _playerOpen && !wide;
+        final Widget page = fullscreenPlayer
+            ? PlayerView(
+                player: widget.player,
+                onQueueOpen: () => setState(() {
+                  _playerOpen = false;
+                  _queueOpen = true;
+                }),
+                onClose: () => setState(() => _playerOpen = false),
+              )
+            : widget.child;
 
+        Widget content = page;
         if (_queueOpen) {
           final panel = QueuePanel(
             queues: widget.queues,
@@ -139,49 +220,103 @@ class _AppShellState extends State<AppShell> {
             onClose: () => setState(() => _queueOpen = false),
           );
 
-          content = wide
-              ? Row(
-                  children: [
-                    Expanded(child: content),
-                    SizedBox(
-                      width: AppShell.queueWidth,
-                      child: Column(
-                        children: [
-                          NowPlayingHeader(player: widget.player),
-                          Expanded(child: panel),
-                        ],
+          // A short window has no vertical room for the big now-playing card; the queue's
+          // own rows are what the person opened the panel for, so the header steps aside.
+          final showQueueHeader = constraints.maxHeight >= 700;
+          final queueColumn = Column(
+            children: [
+              if (showQueueHeader) NowPlayingHeader(player: widget.player),
+              Expanded(child: panel),
+            ],
+          );
+
+          if (wide && constraints.maxWidth >= 1200) {
+            content = Row(
+              children: [
+                Expanded(child: page),
+                SizedBox(
+                  width: AppShell.queueWidth,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: t.bgSubtle,
+                      border: Border(left: BorderSide(color: t.border)),
+                    ),
+                    // The rows and tabs ink on the nearest Material; without this the opaque
+                    // column would paint over splashes that land on the page underneath.
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: queueColumn,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          } else if (wide) {
+            // At an in-between width three columns would squeeze the page until its own
+            // header breaks. The queue becomes a floating right-hand sheet instead, so the
+            // page keeps its full width and the queue still has room for its rows.
+            content = Stack(
+              children: [
+                content,
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _queueOpen = false),
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.18),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  bottom: 12,
+                  width: AppShell.queueWidth,
+                  child: DreamCard(
+                    radius: 12,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    shadow: true,
+                    child: queueColumn,
+                  ),
+                ),
+              ],
+            );
+          } else {
+            // A drop-up, not a page: it covers the lower part of what the person was looking
+            // at, so the page stays where it was and closing it costs no navigation. The bar
+            // below stays visible, because the queue and the bar are the same song.
+            content = Stack(
+              children: [
+                content,
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _queueOpen = false),
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.14),
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.maxHeight * 0.62,
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: DreamCard(
+                        radius: 16,
+                        padding: EdgeInsets.zero,
+                        shadow: true,
+                        child: panel,
                       ),
                     ),
-                  ],
-                )
-              // A drop-up, not a page: it covers the lower part of what the person was looking
-              // at, so the page stays where it was and closing it costs no navigation. The bar
-              // below stays visible, because the queue and the bar are the same song.
-              : Stack(
-                  children: [
-                    content,
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: constraints.maxHeight * 0.62,
-                        ),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: Material(
-                            color: scheme.surface,
-                            elevation: 8,
-                            clipBehavior: Clip.antiAlias,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(20),
-                            ),
-                            child: panel,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
+                  ),
+                ),
+              ],
+            );
+          }
         }
 
         // On a phone the full player is the whole page, so the bar and the navigation are not
@@ -190,7 +325,7 @@ class _AppShellState extends State<AppShell> {
         final fullscreen = !wide && _playerOpen;
 
         final body = Scaffold(
-          backgroundColor: scheme.surface,
+          backgroundColor: t.bg,
           body: SafeArea(
             child: Column(
               children: [
@@ -212,41 +347,100 @@ class _AppShellState extends State<AppShell> {
                       children: [
                         SizedBox(
                           width: _sidebarWidth,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // The logo keeps its corner while the lists under it scroll, so
-                              // every page shows the brand at the same place.
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  16,
-                                  16,
-                                  12,
-                                ),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: SaphireLogo(size: 44),
-                                ),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: t.bgSubtle,
+                              border: Border(
+                                right: BorderSide(color: t.border),
                               ),
-                              Expanded(
-                                child: SingleChildScrollView(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      NavBar(selected: widget.selected),
-                                      LibrarySidebar(
-                                        playlists: widget.sidebarPlaylists,
-                                        localLibrary: localLibrary,
-                                        localMode: widget.localMode,
+                            ),
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      16,
+                                      16,
+                                      8,
+                                    ),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Tooltip(
+                                        message: 'Startseite',
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          onTap: () => context.go('/home'),
+                                          child: const SizedBox(
+                                            width: 48,
+                                            height: 48,
+                                            child: Align(
+                                              alignment: Alignment.topLeft,
+                                              child: SaphireLogo(size: 44),
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                      ?widget.sidebarExtra,
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                  Expanded(
+                                    child: SingleChildScrollView(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          NavBar(selected: widget.selected),
+                                          const SizedBox(height: 6),
+                                          LibrarySidebar(
+                                            playlists: widget.sidebarPlaylists,
+                                            localLibrary: localLibrary,
+                                            localMode: widget.localMode,
+                                          ),
+                                          ?widget.sidebarExtra,
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const Divider(height: 1),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      8,
+                                      6,
+                                      8,
+                                      10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: TextButton.icon(
+                                            onPressed: () =>
+                                                showShortcutHelp(context),
+                                            icon: const Icon(
+                                              Icons.keyboard_outlined,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Tastenkürzel'),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Einstellungen',
+                                          onPressed: () =>
+                                              context.go('/settings'),
+                                          icon: const Icon(
+                                            Icons.settings_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                         // The sidebar is as wide as the person makes it; this is the grip that
@@ -259,13 +453,29 @@ class _AppShellState extends State<AppShell> {
                               _sidebarWidth = (_sidebarWidth + details.delta.dx)
                                   .clamp(200.0, 380.0);
                             }),
-                            child: Container(
-                              width: 6,
-                              color: Colors.transparent,
+                            child: SizedBox(
+                              width: 8,
+                              child: Center(
+                                child: Container(
+                                  width: 2,
+                                  height: 54,
+                                  decoration: BoxDecoration(
+                                    color: t.border,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                        Expanded(child: content),
+                        Expanded(
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 1120),
+                              child: content,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   )
@@ -276,26 +486,8 @@ class _AppShellState extends State<AppShell> {
                     player: widget.player,
                     localMode: widget.localMode,
                     localLibrary: widget.localLibrary,
-                    onQueueOpen: () => setState(() {
-                      // The side panel and the full player cannot share the middle on a narrow
-                      // window: the queue would squeeze the player below its controls. Opening
-                      // the queue from the bar therefore closes the player first.
-                      _playerOpen = false;
-                      _queueOpen = !_queueOpen;
-                    }),
-                    onPlayerOpen: () => setState(() {
-                      if (wide) {
-                        // Spotify's desktop has no full-screen card; the full-screen button
-                        // opens the "Gerade läuft" column on the right.
-                        _queueOpen = true;
-                        _playerOpen = false;
-                      } else {
-                        _playerOpen = true;
-                        // The full player is the whole page on a phone; a queue sheet floating
-                        // over it would cover the controls it was opened for.
-                        _queueOpen = false;
-                      }
-                    }),
+                    onQueueOpen: _toggleQueue,
+                    onPlayerOpen: _openPlayer,
                   ),
                 if (!wide && !fullscreen)
                   NavBar(selected: widget.selected, vertical: false),
@@ -304,16 +496,75 @@ class _AppShellState extends State<AppShell> {
           ),
         );
 
-        // Space is what a desktop player uses for play/pause. A focused text field handles the
-        // key itself, so typing a space in a search field does not start a song.
-        return Focus(
-          autofocus: true,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.space): _togglePlay,
-            },
-            child: body,
-          ),
+        // The shortcuts sit above the focus node: key events bubble up from the focused
+        // widget, so a binding below its own Focus would never see them. Space checks for a
+        // text field first so typing stays typing.
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(
+              LogicalKeyboardKey.space,
+              includeRepeats: false,
+            ): () =>
+                _shortcut(_togglePlay),
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                _shortcut(() => _seekBy(-5)),
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                _shortcut(() => _seekBy(5)),
+            const SingleActivator(
+              LogicalKeyboardKey.arrowLeft,
+              shift: true,
+            ): () => _shortcut(() {
+              if (_hasTrack) widget.player.previous();
+            }),
+            const SingleActivator(
+              LogicalKeyboardKey.arrowRight,
+              shift: true,
+            ): () => _shortcut(() {
+              if (_hasTrack) widget.player.next();
+            }),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                _shortcut(() => _changeVolume(0.05)),
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                _shortcut(() => _changeVolume(-0.05)),
+            const SingleActivator(
+              LogicalKeyboardKey.keyM,
+              includeRepeats: false,
+            ): () => _shortcut(
+              () => widget.player.setVolume(
+                widget.player.volume == 0 ? widget.player.volumeBeforeMute : 0,
+              ),
+            ),
+            const SingleActivator(
+              LogicalKeyboardKey.keyL,
+              includeRepeats: false,
+            ): () => _shortcut(() {
+              if (_hasTrack) widget.player.toggleLike();
+            }),
+            const SingleActivator(
+              LogicalKeyboardKey.keyQ,
+              includeRepeats: false,
+            ): () =>
+                _shortcut(_toggleQueue),
+            const SingleActivator(
+              LogicalKeyboardKey.keyP,
+              includeRepeats: false,
+            ): () =>
+                _shortcut(_openPlayer),
+            const SingleActivator(
+              LogicalKeyboardKey.escape,
+              includeRepeats: false,
+            ): () => _shortcut(() {
+              _queueOpen = false;
+              _playerOpen = false;
+            }),
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+                _shortcut(() => context.go('/search')),
+            const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+                _shortcut(() => context.go('/search')),
+            const SingleActivator(LogicalKeyboardKey.f1): () =>
+                showShortcutHelp(context),
+          },
+          child: Focus(autofocus: true, child: body),
         );
       },
     );

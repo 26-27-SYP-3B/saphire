@@ -83,11 +83,7 @@ class _SetupScreenState extends State<SetupScreen> {
     return AuthPage(
       title: 'Willkommen bei Saphire',
       formKey: _formKey,
-      fields: [
-        Text('Gib die Adresse deines Saphire-Servers ein.'),
-        const SizedBox(height: 16),
-        ServerUrlField(controller: _url, enabled: !_isChecking),
-      ],
+      fields: [ServerUrlField(controller: _url, enabled: !_isChecking)],
       buttonLabel: _isChecking ? 'Wird geprüft…' : 'Verbinden',
       onSubmitted: _isChecking ? null : _connect,
       note: _note,

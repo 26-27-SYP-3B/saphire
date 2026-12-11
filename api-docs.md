@@ -8,7 +8,7 @@ song (there the JSON error shape applies only to the answers sent before the fir
 and the plain text `404` for a path no endpoint defines — that path is not an endpoint, so
 it has no error shape to answer with. `X-Content-Type-Options: nosniff` is on every answer
 from this server, including the `OPTIONS` preflight and those plain text answers (see the
-development frontend section). Errors use a single
+frontend section). Errors use a single
 shape:
 
 ```json
@@ -19,9 +19,11 @@ Authenticated requests carry the session token in
 `Authorization: Bearer <token>`.
 
 Browser clients work because of a CORS middleware (`server/src/cors.rs`): the
-`Origin` is reflected on every answer, `OPTIONS` preflights get `204 No Content`
-with the allowed methods and headers, and a request without an `Origin` (a plain
-HTTP client) gets no CORS headers. On a phone or an Android emulator the default
+`Origin` is reflected when it is this server's own (the page it serves) or a
+development client on `localhost`, `OPTIONS` preflights get `204 No Content` with
+the allowed methods and headers, and a request without an `Origin` (a plain HTTP
+client) gets no CORS headers. Any other origin is answered without the grant, so a
+foreign site cannot read what it asks for. On a phone or an Android emulator the default
 `http://127.0.0.1:8080` does not reach the development machine — override
 `API_BASE_URL` with `--dart-define`.
 
@@ -81,14 +83,19 @@ curl -X POST localhost:8080/api/register \
 
 **Notes**
 
-- The password hash is never serialized to JSON (`json:"-"` on the model).
+- The password hash is never serialized to JSON (`#[serde(skip)]` on the model).
 - Username existence checks are deliberately timed to not leak whether a
   username exists: the hash is computed before the insert is attempted.
-- The rate limiter reads `X-Forwarded-For` only when the direct peer is a
-  loopback or private address (a reverse proxy on the same host or LAN); a client
-  on the internet cannot choose its bucket with the header. IPv6 peers
-  (including `::1`) get their own bucket rather than a shared one; stale buckets
-  are pruned so the map stays bounded.
+- The rate limiter reads `X-Forwarded-For` only when the direct peer is this
+  machine or a proxy named in `SAPHIRE_TRUSTED_PROXY` (comma-separated addresses),
+  and then the **last** entry: that is the one a proxy appends, while everything
+  before it is what the client sent. The zone of a link-local address is dropped.
+  A private peer is not enough: a client on the LAN — and, in Docker, every client
+  behind the published port — arrives with a private address too, so trusting it
+  would let one client send a fresh `X-Forwarded-For` per request and never meet a
+  limit. With no proxy configured, the address the server sees is the bucket, and
+  IPv6 peers (including `::1`) get their own bucket rather than a shared one;
+  stale buckets are pruned so the map stays bounded.
 - Database schema:
 
   ```sql
@@ -133,14 +140,15 @@ Content-Type: application/json
 
 **Notes**
 
-- The token is 32 random bytes from `crypto/rand` as 64 hex characters. It is
-  only shown once, in this response; the database stores just its SHA-256 hash,
-  so a leaked database does not hand out usable sessions.
+- The token is 32 random bytes from the operating system's random source
+  (`getrandom`) as 64 hex characters. It is only shown once, in this response;
+  the database stores just its SHA-256 hash, so a leaked database does not hand
+  out usable sessions.
 - `stream_token` is a second, separate 32-byte secret for the browser player. An
   HTML5 audio element cannot send an `Authorization` header, so `GET /api/music/{id}`
   also accepts this token as `?token=…`. It is stored only as its hash, has the same
   24 h TTL, and no other endpoint accepts it.
-- Sessions expire 24 hours after login (`sessionTTL`). Expired rows are dropped
+- Sessions expire 24 hours after login (`SESSION_TTL_SECONDS`). Expired rows are dropped
   on the next lookup.
 - Unknown users are answered with the same 401 after a comparison against a
   dummy hash, so the response time does not reveal whether a username exists.
@@ -187,6 +195,34 @@ CREATE TABLE IF NOT EXISTS stream_session (
 )
 ```
 
+### `POST /api/logout`
+
+Ends the session the token was created for, so a token that leaked out of a
+client stops working. The client drops its copy either way; without this call
+the server would keep accepting it for the rest of its 24 h.
+
+```
+POST /api/logout
+Authorization: Bearer <token>
+```
+
+No body. A session that is ended answers `204 No Content` with no body at all.
+
+**Responses**
+
+| Status | When | Example body |
+|---|---|---|
+| `204 No Content` | Session deleted | *(empty)* |
+| `401 Unauthorized` | Missing `Authorization: Bearer` header | `{"error": "authorization header with a Bearer token is missing"}` |
+| `401 Unauthorized` | Unknown or expired token, or a token that was already logged out | `{"error": "session is not valid or expired"}` |
+| `429 Too Many Requests` | Session rate limit reached (the same bucket as `GET /api/session`) | `{"error": "too many requests from this address, try again later"}` |
+| `500 Internal Server Error` | Database failure | `{"error": "could not end session"}` |
+
+The stream token is a separate secret and the session row does not name it: the
+client drops it together with the session, and an audio URL that already leaked
+keeps working until its row expires. Other devices of the same account keep
+their own sessions — a logout ends one session, not every one.
+
 ### `POST /api/music/upload`
 
 Uploads one song into the music library. **Only a logged-in user may upload**;
@@ -215,7 +251,7 @@ curl -X POST localhost:8080/api/music/upload \
 
 | Part | Rules |
 |---|---|
-| `file` | Not empty, at most 500 MiB. **Every audio file is accepted** — the extension does not have to be one the server knows. The bytes decide what they can: content the server recognizes as not audio (text, PNG/JPEG/GIF/BMP/TIFF/ICO/HEIC, a PDF, a ZIP/gzip/bzip2/xz/zstd/RAR/7z/tar archive, an ELF or Windows executable) is refused under any name, and a content type the server can read wins over the extension. Otherwise the extension names the type: `mp3`, `m4a`, `ogg`/`opus`, `wav`, `flac`, `aac` map to the documented types, any other extension is served as `audio/<extension>` (e.g. `song.aiff` → `audio/aiff`). That extension must be letters and digits, at most ten, because it becomes the content type; when the bytes name the format, a name with an invalid suffix is accepted and stored without a suffix. A name without one (or ending in a dot) is refused when its bytes say nothing. |
+| `file` | Not empty, at most 100 MiB. **Every audio file is accepted** — the extension does not have to be one the server knows. The bytes decide what they can: content the server recognizes as not audio (text, PNG/JPEG/GIF/BMP/TIFF/ICO/HEIC, a PDF, a ZIP/gzip/bzip2/xz/zstd/RAR/7z/tar archive, an ELF or Windows executable) is refused under any name, and a content type the server can read wins over the extension. Otherwise the extension names the type: `mp3`, `m4a`, `ogg`/`opus`, `wav`, `flac`, `aac` map to the documented types, and the other audio names the server knows (`aiff`, `wma`, `amr`, `mid`, `mka`, `ape`, `wv` and the like) are served as `audio/<extension>` (e.g. `song.aiff` → `audio/aiff`). Every other suffix is kept as `application/octet-stream` and served as a download: a name like `song.html` must never become a content type a browser could act on, so it is not one. An extension that becomes a type must be letters and digits, at most ten; when the bytes name the format, a name with an invalid suffix is accepted and stored without a suffix. A name without one (or ending in a dot) is refused when its bytes say nothing. |
 | name | Base name only, no control characters, at most 200 characters. An MP3 whose tags name a title (`TIT2`) uses that instead, so a file is titled by what it says about itself; the name is the fallback. The file itself is stored under a generated name (16 random bytes as hex + the extension), so no client name can escape the library folder and no upload overwrites another song. |
 
 **Responses**
@@ -226,23 +262,37 @@ curl -X POST localhost:8080/api/music/upload \
 | `401 Unauthorized` | Missing `Authorization: Bearer` header | `{"error": "authorization header with a Bearer token is missing"}` |
 | `401 Unauthorized` | Unknown or expired token | `{"error": "session is not valid or expired"}` |
 | `400 Bad Request` | Not `multipart/form-data`, no file, the field is not named `file`, an empty file, a name with no usable characters, a file without an extension whose bytes say nothing (`{"error": "the uploaded file has no extension that says what it is"}`), or content that is not audio | `{"error": "the uploaded file is not audio, its content reads as application/zip"}` |
-| `413 Request Entity Too Large` | Upload larger than 500 MiB | `{"error": "upload is larger than 500 MiB"}` |
+| `413 Payload Too Large` | Upload larger than 100 MiB | `{"error": "upload is larger than 100 MiB"}` |
+| `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). The check and the insert share one transaction, so two uploads cannot both pass it; the file is removed again. | `{"error": "this account's library is full: deleting a song is not possible yet, so an admin has to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
+| `408 Request Timeout` | The body did not arrive within 5 minutes | `{"error": "the upload took too long"}` |
 | `429 Too Many Requests` | Upload rate limit reached (3 requests per IP, refilling 1 token every 30 s — its own bucket). Includes a `Retry-After` header (seconds until the next token, at most the 30 s refill window). | `{"error": "too many uploads from this address, try again later"}` |
 | `500 Internal Server Error` | Writing the file or inserting the row failed | `{"error": "could not save the file"}` |
 
 **Notes**
 
 - Authentication is checked before the body is read, so an anonymous caller
-  cannot make the server read 500 MiB it would throw away.
-- The file is written before the row is inserted; if the insert fails, the file
-  is removed again, so a library entry never points at a missing file.
+  cannot make the server read 100 MiB it would throw away.
+- The file is written to the library folder while its bytes arrive, not collected
+  first: no copy of the whole song is held while it uploads, and the multipart
+  layer itself is capped, so a body that never contains its boundary cannot grow
+  without end. One upload is handled at a time (a second one waits up to 30 s, then
+  answers `429`). Afterwards the stored file is read back once for the tags and the
+  waveform; a refused upload leaves no file behind.
+- A body that ends early (the client went away) answers `400`, not `413`: only a
+  body that really passed the limit is too large.
+- The other endpoints read at most 4 KiB and give a client 10 seconds to send it;
+  a body that is only being kept open is refused instead of holding a task.
+- The file is written before the row is inserted; if the insert fails or the
+  library is full, the file is removed again, so a library entry never points at a
+  missing file and a refused upload leaves nothing behind.
 - `stored_name` is what the file is called inside the library folder; `GET /api/music`
   sends it back, and `GET /api/music/{id}` names it in `Content-Disposition`.
 - `artist`, `album`, `genre`, `year` and `duration_ms` are what the file says about itself
   (`server/src/metadata.rs`): the `TPE1`, `TALB`, `TCON` and `TDRC`/`TYER` tags and the length
   from the frame headers. Only MP3 is read, so the other accepted containers keep `""` and
-  `0`; a file with no tags keeps the same defaults. The client draws a dash for a missing
-  artist or length and offers a missing artist, album, genre or year under the filter value
+  `0`; a file with no tags keeps the same defaults. The client shows `Unbekannter Künstler`
+  for a missing artist and a dash for a missing length, and offers a missing artist, album,
+  genre or year under the filter value
   "Unbekannt" (for an untagged file name it may show the `interpret - titel` fallback the
   library already had).
 - `waveform` is the decoded song's shape, not a pattern: 64 peaks from 0 (quiet) to 255
@@ -302,8 +352,8 @@ Authorization: Bearer <token>
 
 Every field `POST /api/music/upload` reported is in the answer, including `uploaded_by`
 and `stored_name`. A row without tags reads as an empty artist, album and genre, a year
-of `0` and a length of `0`; the client draws a dash for the missing artist and length and
-filters the four metadata fields as "Unbekannt".
+of `0` and a length of `0`; the client shows `Unbekannter Künstler` for the missing artist
+and a dash for the missing length, and filters the four metadata fields as "Unbekannt".
 
 **Responses**
 
@@ -349,7 +399,8 @@ the normal Bearer token.
 | `Content-Type` | the type stored for that song (`audio/mpeg`, `audio/wav`, …) |
 | `Content-Length` | the bytes that are actually sent — the whole file, or the requested range |
 | `Accept-Ranges` | `bytes` |
-| `Content-Disposition` | `inline; filename="<stored_name>"`, the name the file has inside the library folder |
+| `Content-Disposition` | `inline; filename="<stored_name>"` for an audio type, `attachment; …` for anything stored as `application/octet-stream` — a file the server did not recognize as audio is handed over as a download, never opened in place |
+| `Cache-Control` | `private` — the URL carries the stream token, so a shared cache must not keep the answer |
 | `Content-Range` | `bytes <from>-<to>/<size>`, on a `206` only |
 | `X-Content-Type-Options` | `nosniff`, like every other answer from this server |
 
@@ -389,8 +440,8 @@ text, because that answer is about the transport rather than the API.
   content type are sent, the status is fixed: a read failure that happens mid-stream
   cannot become a JSON error, it only ends the body. A client must treat a body that
   stops early as a failed read, not as a complete song. In practice that looks like
-  fewer bytes than `Content-Length` and a connection that is not reused — with
-  `net/http` the client sees `unexpected EOF` while reading.
+  fewer bytes than `Content-Length` and a connection that is not reused — a client
+  sees the body end early (`unexpected EOF` in many HTTP clients).
 - The client's `Accept` header does not matter here — the content type comes from the
   record written at upload time.
 
@@ -554,8 +605,8 @@ other statuses are as above.
 
 A queue is one user's ordered list of songs. It stores only which songs and in which
 order — nothing about what filled it, so any source produces the same shape. That is the
-point: filling it from a playlist is one source, and a plain queue feature later is
-another source, not a different queue.
+point: filling it from a playlist is one source, and adding one song at a time is the
+same queue without a source, not a different queue.
 
 The queue is per user, positions are 1-based and contiguous like inside a playlist, a
 song may appear twice, and one queue holds at most 200 entries so one answer stays
@@ -576,7 +627,7 @@ client from building a playlist.
 | `track` | One song by itself | yes |
 
 Adding a source later (search results, "songs you uploaded") is one branch in
-`queueSongIDs`; nothing else about a queue changes.
+`queue::song_ids`; nothing else about a queue changes.
 
 #### `POST /api/queue`
 
@@ -649,10 +700,6 @@ Empties the queue. `204 No Content`, no body. The songs stay in the library.
 
 Planned, in rough order:
 
-- `POST /api/logout` — delete the session row for the presented token and
-  answer `204 No Content`. Same `Authorization: Bearer` rule as
-  `GET /api/session`; a client that keeps the token after logout should be
-  refused with the same 401 message as an expired session.
 - Reordering inside a playlist or a queue — move a song to another position
   (`PUT /api/playlists/{id}/songs/{position}` with a `target`), which is what a client
   that lets a user drag a song needs. Shuffle and repeat are not here: they are a device
@@ -669,45 +716,56 @@ Planned, in rough order:
 
 ---
 
-## Development frontend
+## Frontend
 
-`server/static/` holds a plain HTML page for calling these endpoints from a browser
-while they are being built. `src/main.rs` serves it for `GET /static/` through
-`src/staticfiles.rs`, from the folder relative to the directory the server is started from
-(`just run` inside `server/`); nothing is compiled into the binary, so editing a
-file and reloading the page is enough.
+`server/static/` is a complete web client, not only a page for trying calls. It is plain
+HTML, CSS and JavaScript with no build step; `src/main.rs` serves it through
+`src/staticfiles.rs` from the folder relative to the directory the server is started from
+(`just run` inside `server/`). Editing a file and reloading the page is enough.
 
-It is mounted under its own prefix on purpose. A pattern for `/` is a wildcard, so it
-would also answer `/api/*` for a method no endpoint serves, and a wrong-method request
-would get the page's plain text 404 instead of the `405` the endpoints above document.
-The root itself is the exact root pattern (`GET /{$}`), so it cannot take an API path
-over; it only forwards a browser to the page.
+The app is available at `/` and at `/static/`; the HTML has one `<base>` pointing at
+`/static/`, so its assets resolve from either address. `GET /` is the app itself rather than a
+redirect, so one running server is all a browser needs. The Flutter client in `client/` is a
+second, optional frontend for phones; its local-file mode is the one thing the server-hosted
+app cannot offer, because a local file never reaches a server.
 
-These answers are not part of the API: they are `text/html`, `text/css` and
-`text/javascript` (with `X-Content-Type-Options: nosniff`, like every other answer
-from this server), and a missing file is the plain text `404 page not found` rather
-than the JSON error shape:
+The web app uses the endpoints above from the same origin and keeps the login token in
+`localStorage` (the phone client keeps it in the platform keychain). It signs in and registers,
+lists and uploads songs, searches and filters the library, plays audio with the stream token,
+builds playlists, fills and edits the queue, and keeps playback history for the tab. It follows
+the same warm surface, serif titles and terracotta accent as the Flutter client, and the same
+keyboard shortcuts: Space, arrows, Shift+arrows, M, L, Q, P, Ctrl/Cmd+K, F1 and Esc. A
+whole-library Play is offered only while the library fits the 200-song queue limit; playlists
+up to that limit play in full, albums are browsed, and single songs always play.
+
+The page's static answers are not API answers: they are `text/html`, `text/css`,
+`text/javascript`, `image/svg+xml`, `font/ttf` (and the rest of the table). Every answer from
+this server carries `X-Content-Type-Options: nosniff`; the successful static file answers also
+carry `Cache-Control: no-cache`, so an edited page is visible on the next reload. A missing
+file is the plain text `404 page not found` rather than the JSON error shape. The app itself
+never needs a server-side path fallback: routes live after `#`, so a reload always asks the
+server for the same entry addresses.
 
 | Route | Status | What it answers |
 |---|---|---|
-| `GET /` | `301 Moved Permanently` | `Location: /static/`, so a tab opened at the root reaches the page |
-| `GET /static/` | `200 OK` | `static/index.html` |
-| `GET /static/index.html` | `301 Moved Permanently` | `Location: ./`, because the page folder treats its index file as the folder itself — the page has one address |
-| `GET /static/style.css`, `GET /static/app.js` | `200 OK` | the files the page links |
-| `GET /static/<anything else>` | `404 Not Found` | plain text `404 page not found` |
-| `GET /<a path no endpoint defines>` | `404 Not Found` | the same plain text `404 page not found` — a path that is not an endpoint cannot fail an endpoint, so the JSON error shape does not apply here |
-| `GET /static/../<name>` | `307 Temporary Redirect` | the path is cleaned before a handler is chosen, so a `..` element is resolved as part of the path; following the `Location` still answers the plain text `404` above, because nothing above the page folder can be served |
-| `POST /static/` | `405 Method Not Allowed` | only GET serves the page |
+| `GET /` | `200 OK` | the app (`static/index.html`) |
+| `GET /index.html` | `301 Moved Permanently` | `Location: ./`, which resolves to `/` |
+| `GET /static/` | `200 OK` | the same app; the address assets are based on |
+| `GET /static` | `200 OK` | the same app without the trailing slash; the `<base>` still points at `/static/` |
+| `GET /static/index.html` | `301 Moved Permanently` | `Location: ./`, because the page folder treats its index file as the folder itself |
+| `GET /static/app.js`, `GET /static/style.css` | `200 OK` | the app's entry script and stylesheet |
+| `GET /static/<app module>` | `200 OK` | `api.js`, `ui.js`, `views.js` and `icons.js`, the modules the entry script imports |
+| `GET /static/assets/<name>` | `200 OK` | the logo, the bundled Source Serif 4 font and its licence |
+| `GET /static/<missing>` | `404 Not Found` | plain text `404 page not found` |
+| `GET /<a path no endpoint defines>` | `404 Not Found` | the same plain text 404 — a path that is not an endpoint cannot fail an endpoint, so the JSON error shape does not apply here |
+| `GET /static/../<name>` | `307 Temporary Redirect` | the path is cleaned before a handler is chosen; following the redirect still cannot serve a file above `static/` |
+| `POST /` or `POST /static/` | `405 Method Not Allowed` | only GET serves the app |
 
-The page sends exactly what is typed and shows what the server answered: the status
-code, the elapsed time, `Retry-After` when a rate limit answers 429, and the same
-request written as `curl`. It keeps the session token in `sessionStorage` for the
-current tab and shows it from there — the raw token is still only ever returned by
-`POST /api/login`, and the database still stores only its hash. On load the page calls
-`GET /api/session` with the stored token, so the 401 path is visible
-without logging in again.
+The app's JavaScript and CSS are plain files with no generated bundle. Icons are inline SVG
+paths and the only font request is the local Source Serif 4 file, so a running frontend needs
+no CDN and no second process.
 
-There is one card per implemented endpoint group: register, login, session check,
-upload, list, stream, playlists, queue. For the stream the log shows which chunks
-arrived and when, because that is the point of that endpoint; for the playlist and queue
-cards the responses are JSON, so they are shown as they come.
+For the Flutter client, see `client/README.md` and the platform build files; its API contract
+is exactly the one above. The app served from `/` is the frontend for a computer and does not
+pretend to be a serverless client: without a server there is no library, queue or playlist to
+load, which is why local mode remains the phone app's feature.

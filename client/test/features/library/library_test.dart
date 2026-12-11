@@ -123,6 +123,8 @@ Future<Wiring> openLibrary(
   LocalLibrary? localLibrary,
   Size size = const Size(1600, 1200),
   int? initialTrackId,
+  String? initialAlbum,
+  String? initialArtist,
   bool settle = true,
 }) async {
   // The test font draws every glyph as wide as the font size, so this page needs
@@ -171,6 +173,8 @@ Future<Wiring> openLibrary(
         settings: settings,
         localLibrary: localLibrary ?? LocalLibrary(),
         initialTrackId: initialTrackId,
+        initialAlbum: initialAlbum,
+        initialArtist: initialArtist,
       ),
     ),
   );
@@ -309,10 +313,24 @@ void main() {
     expect(find.text('3 Songs'), findsOneWidget);
   });
 
+  // A filled icon button sits on the accent fill, so its icon has to be the on-accent ink.
+  // The theme paints every icon button with the action ink, which would be terracotta on
+  // terracotta here, so the button carries its own colour and this guards that it stays.
+  testWidgets('the filled play button paints its icon on its fill', (tester) async {
+    await openLibrary(tester, size: const Size(700, 900));
+
+    final icon = find.descendant(
+      of: find.byTooltip('Alle Songs abspielen'),
+      matching: find.byIcon(Icons.play_arrow),
+    );
+    expect(icon, findsOneWidget);
+    expect(IconTheme.of(tester.element(icon)).color, DreamTokens.light.onAccent);
+  });
+
   testWidgets('an empty library says so and offers an upload', (tester) async {
     await openLibrary(tester, libraryBody: []);
 
-    expect(find.textContaining('Bibliothek ist noch leer'), findsOneWidget);
+    expect(find.text('Noch keine Songs.'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Song hochladen'), findsOneWidget);
   });
 
@@ -580,9 +598,8 @@ void main() {
   });
 
   // The row of the song that is current in the queue is marked, so the page and the bar agree
-  // on what is current. The marker is the row's own box, so the test reads it there. The theme
-  // maps fieldBackground and accent to the colors the row uses, so the constants here are the
-  // colors the app paints.
+  // on what is current. The marker is the row's own box, so the test reads it there, against
+  // the surface and accent the theme defines for that row.
   testWidgets('the row of the song that is playing is marked', (tester) async {
     final audio = FakePlayer();
     final wiring = await openLibrary(
@@ -612,9 +629,20 @@ void main() {
     await tester.tap(find.text('Alle Songs'));
     await tester.pumpAndSettle();
 
-    expect(decorationOf('Alle Songs').color, fieldBackground);
+    expect(
+      decorationOf('Alle Songs').color,
+      buildTheme().colorScheme.surfaceContainer,
+    );
+    // A marker that is the page colour would not mark anything.
+    expect(
+      decorationOf('Alle Songs').color,
+      isNot(buildTheme().scaffoldBackgroundColor),
+    );
     // The left edge is what marks the row, so it is read as the Border it is.
-    expect((decorationOf('Alle Songs').border! as Border).left.color, accent);
+    expect(
+      (decorationOf('Alle Songs').border! as Border).left.color,
+      buildTheme().colorScheme.primary,
+    );
 
     // A row that is not the current one stays unmarked.
     expect(decorationOf('Bohne').color, isNull);
@@ -797,9 +825,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // The first answer is held by the gate, so the second file has not been sent and the
-      // button is still disabled. The button is taken by type, so the label is checked as
-      // something the page chose rather than as the name the finder was given.
-      final button = tester.widget<FilledButton>(find.byType(FilledButton));
+      // button is still disabled. The page also has a play button now, so the upload button
+      // is found by its label instead of by being the only FilledButton.
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Wird hochgeladen…'),
+      );
       expect((button.child as Text).data, 'Wird hochgeladen…');
       expect(button.onPressed, isNull);
       expect(
@@ -890,7 +920,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('konnten nicht gelesen werden'), findsNothing);
-    expect(find.textContaining('Bibliothek ist noch leer'), findsOneWidget);
+    expect(find.text('Noch keine Songs.'), findsOneWidget);
   });
 
   // The local songs are part of the same list, so a search does not have to look in two
@@ -1406,6 +1436,75 @@ void main() {
   });
 
   // Closing the phone overlay without "Anwenden" must not apply the picks that were only a draft.
+  // A search hit or a home card names an album; the library opens on that album's songs
+  // instead of making the person pick the filter again.
+  testWidgets('an album link opens the library with that filter', (
+    tester,
+  ) async {
+    await openLibrary(tester, initialAlbum: 'Gemüse');
+
+    expect(find.text('Bohne'), findsOneWidget);
+    expect(find.text('Neutrone (Remix)'), findsNothing);
+    expect(find.text('Album: Gemüse'), findsOneWidget);
+  });
+
+  // The tag on the server is stored as the file wrote it; a padded album must still match
+  // the trimmed name a search tile or a home card links to.
+  testWidgets('an album link matches a padded album tag', (tester) async {
+    await openLibrary(
+      tester,
+      libraryBody: [
+        {
+          'id': 1.0,
+          'title': 'Gepolstert',
+          'artist': 'Test',
+          'album': '  Gemüse  ',
+          'duration_ms': 1000.0,
+          'uploaded_at': 1.0,
+        },
+      ],
+      initialAlbum: 'Gemüse',
+    );
+
+    expect(find.text('Gepolstert'), findsOneWidget);
+    expect(find.text('Album: Gemüse'), findsOneWidget);
+  });
+
+  // Play in the library header fills the shared queue from the library source: one request
+  // for the list, not one append per song.
+  testWidgets('playing the library fills the queue from the library source', (
+    tester,
+  ) async {
+    final audio = FakePlayer();
+    addTearDown(audio.dispose);
+    final queues = StubAdapter(200, const []);
+    queues.queue.add((
+      200,
+      [
+        {'position': 1.0, 'track_id': 4.0, 'title': 'Neutrone (Remix)'},
+        {'position': 2.0, 'track_id': 8.0, 'title': 'Alle Songs'},
+        {'position': 3.0, 'track_id': 9.0, 'title': 'Bohne'},
+      ],
+    ));
+
+    final wiring = await openLibrary(tester, queues: queues, audio: audio);
+    await tester.tap(find.text('Abspielen'));
+    await tester.pumpAndSettle();
+
+    expect(queues.lastOptions?.method, 'POST');
+    expect(queues.lastOptions?.uri.path, '/api/queue');
+    expect(queues.lastBody, contains('"source":"library"'));
+    expect(wiring.queue.length, 3);
+    // The page sorts by title, so the visible first song is the one that starts, even
+    // though the server answered the library source in id order.
+    expect(
+      [for (final entry in wiring.queue.entries) entry.title],
+      ['Alle Songs', 'Bohne', 'Neutrone (Remix)'],
+    );
+    expect(wiring.queue.filledFrom, 'die ganze Bibliothek');
+    expect(audio.opened.single, '$apiBaseUrl/api/music/8');
+  });
+
   testWidgets('dismissing the phone filter without Apply keeps the library', (
     tester,
   ) async {
