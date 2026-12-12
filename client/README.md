@@ -41,6 +41,9 @@ flutter build apk --release
   over one shared queue and one audio player. The full player has a cover, heart, seek line,
   shuffle/previous/play/next/repeat and a compact queue; swiping down closes it. The desktop bar
   adds volume; on a phone the device's volume buttons set it.
+- **Einstellungen** – the server address, and the design: system/light/dark and one accent
+  colour picked in a colour field, logo included. The choice applies at once and is kept on the
+  device.
 - **Lokale Songs** – mp3, flac, m4a and the other formats `audio_metadata_reader` understands are
   read with their title, artist, album, genre, year, length and cover. The file stays where it is;
   the app stores its path and metadata, never a copy. They are added in the library's "+" sheet.
@@ -68,3 +71,5 @@ flutter build apk --release
   Upcoming), so a library changed on the server is only seen when the library is read again.
 - A local file's tags are read once when the song is added and stored with it; a later tag edit
   is not picked up.
+- The design is kept on the device: there is no account setting for it yet, so a second device
+  starts with the house colours.

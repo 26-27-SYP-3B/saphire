@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:saphire_client/app/app.dart';
 import 'package:saphire_client/app/router.dart';
+import 'package:saphire_client/app/theme.dart';
 import 'package:saphire_client/core/config/api_config.dart';
 import 'package:saphire_client/core/storage/session_store.dart';
 import 'package:saphire_client/core/storage/settings_store.dart';
@@ -16,6 +17,7 @@ import 'package:saphire_client/features/setup/data/server_check.dart';
 import 'package:saphire_client/features/setup/presentation/setup_screen.dart';
 import 'package:saphire_client/features/setup/presentation/settings_screen.dart';
 import 'package:saphire_client/features/upload/data/upload_repository.dart';
+import 'package:saphire_client/shared/widgets/color_field.dart';
 import 'package:saphire_client/shared/widgets/saphire_logo.dart';
 
 import '../../support/stub_adapter.dart';
@@ -84,6 +86,9 @@ Future<App> openApp(
 
   await tester.pumpWidget(
     SaphireApp(
+      // A real restart, not an update of the running state: a second start must build a
+      // new app with the new session and store, exactly like a new process.
+      key: UniqueKey(),
       repository: AuthRepository(dio, current),
       uploads: UploadRepository(dio, current),
       library: wiring.library,
@@ -498,6 +503,55 @@ void main() {
       expect(app.settings.serverBase, 'https://musik.anders.at');
       expect(app.settings.localMode, false);
       expect(find.byType(AuthScreen), findsOneWidget);
+    },
+  );
+
+  // Story 78: the design is on the settings page, applies to the whole app at once and
+  // can be put back to the house colours there.
+  testWidgets(
+    'the design section switches to dark and the reset restores the house colours',
+    (tester) async {
+      final app = await openApp(
+        tester,
+        settings: SettingsStore()..serverBase = 'https://musik.meinserver.at',
+        session: loggedIn(),
+        adapter: StubAdapter(200, {'id': 7.0, 'username': 'lukas'}),
+      );
+
+      await tester.tap(find.byTooltip('Konto'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Einstellungen'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Design'), findsOneWidget);
+
+      await tester.tap(find.text('Dunkel'));
+      await tester.pumpAndSettle();
+      expect(app.settings.themeMode, ThemeMode.dark);
+      expect(
+        Theme.of(tester.element(find.byType(SettingsScreen))).brightness,
+        Brightness.dark,
+      );
+
+      // Picking in the colour field saves the accent, and the running theme takes it over
+      // at once.
+      await tester.drag(find.byType(ColorField), const Offset(-400, 0));
+      await tester.pumpAndSettle();
+      final picked = app.settings.accent!;
+      expect(picked, isNot(houseAccent));
+      expect(
+        DreamTokens.of(tester.element(find.byType(SettingsScreen))).accent,
+        picked,
+      );
+
+      await tester.tap(find.text('Zurücksetzen'));
+      await tester.pumpAndSettle();
+      expect(app.settings.themeMode, ThemeMode.system);
+      expect(app.settings.accent, isNull);
+      expect(
+        Theme.of(tester.element(find.byType(SettingsScreen))).brightness,
+        Brightness.light,
+      );
     },
   );
 

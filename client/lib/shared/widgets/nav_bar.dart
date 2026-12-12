@@ -48,7 +48,11 @@ class NavBar extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 22, color: isCurrent ? t.accent : t.textMuted),
+                Icon(
+                  icon,
+                  size: 22,
+                  color: isCurrent ? t.accentText : t.textMuted,
+                ),
                 const SizedBox(width: 12),
                 Flexible(
                   child: Text(

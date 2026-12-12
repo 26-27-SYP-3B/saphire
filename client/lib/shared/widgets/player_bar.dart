@@ -214,7 +214,7 @@ class _PlayerBarState extends State<PlayerBar> {
                       value: title == null ? 0 : progress,
                       minHeight: 2,
                       backgroundColor: t.border,
-                      color: t.accent,
+                      color: t.accentText,
                     ),
                   ],
                 ),
@@ -287,7 +287,7 @@ class _PlayerBarState extends State<PlayerBar> {
                                   : Icons.favorite_border,
                               size: 20,
                               color: widget.player.isLiked
-                                  ? DreamTokens.of(context).accent
+                                  ? DreamTokens.of(context).accentText
                                   : scheme.onSurfaceVariant,
                             ),
                           ),
@@ -315,7 +315,7 @@ class _PlayerBarState extends State<PlayerBar> {
                                   Icons.shuffle,
                                   size: 20,
                                   color: widget.player.shuffle
-                                      ? DreamTokens.of(context).accent
+                                      ? DreamTokens.of(context).accentText
                                       : scheme.onSurfaceVariant,
                                 ),
                               ),
@@ -390,7 +390,7 @@ class _PlayerBarState extends State<PlayerBar> {
                                   Icons.repeat_one,
                                   size: 20,
                                   color: widget.player.repeatOne
-                                      ? DreamTokens.of(context).accent
+                                      ? DreamTokens.of(context).accentText
                                       : scheme.onSurfaceVariant,
                                 ),
                               ),
@@ -450,7 +450,7 @@ class _PlayerBarState extends State<PlayerBar> {
                               data: SliderTheme.of(context).copyWith(
                                 trackHeight: 3,
                                 activeTrackColor: DreamTokens.of(context)
-                                    .accent,
+                                    .accentText,
                                 inactiveTrackColor: DreamTokens.of(context)
                                     .border,
                                 thumbColor: DreamTokens.of(context).text,
@@ -500,9 +500,9 @@ class _PlayerBarState extends State<PlayerBar> {
       child: SliderTheme(
         data: SliderTheme.of(context).copyWith(
           trackHeight: 3,
-          activeTrackColor: DreamTokens.of(context).accent,
+          activeTrackColor: DreamTokens.of(context).accentText,
           inactiveTrackColor: DreamTokens.of(context).border,
-          thumbColor: DreamTokens.of(context).accent,
+          thumbColor: DreamTokens.of(context).accentText,
           thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
           overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
         ),

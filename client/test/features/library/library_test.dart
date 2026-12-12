@@ -638,10 +638,11 @@ void main() {
       decorationOf('Alle Songs').color,
       isNot(buildTheme().scaffoldBackgroundColor),
     );
-    // The left edge is what marks the row, so it is read as the Border it is.
+    // The left edge is what marks the row, so it is read as the Border it is. It uses the
+    // readable action tone, like every thin accent mark (story 78).
     expect(
       (decorationOf('Alle Songs').border! as Border).left.color,
-      buildTheme().colorScheme.primary,
+      DreamTokens.light.accentText,
     );
 
     // A row that is not the current one stays unmarked.
