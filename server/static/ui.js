@@ -90,6 +90,9 @@ export function applyTheme(choice = themeChoice()) {
   const theme = resolvedTheme(choice);
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
+  // The accent tones derive from the surfaces, so a theme switch re-derives them; the house
+  // terracotta removes the overrides and the hand-tuned palette in style.css stands.
+  window.SaphireAccent?.apply(theme, window.SaphireAccent.read());
   return theme;
 }
 

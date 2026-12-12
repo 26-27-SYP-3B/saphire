@@ -1,4 +1,5 @@
 import { ApiError, createApi } from "./api.js";
+import { mountColorField } from "./colorfield.js";
 import { icon } from "./icons.js";
 import * as ui from "./ui.js";
 import * as views from "./views.js";
@@ -119,6 +120,7 @@ window.saphireApp = app;
 
 function boot() {
   ui.applyTheme(state.themeChoice);
+  repaintFavicon();
   bindStaticEvents();
   watchSystemTheme();
   setAuthMode("login", { focus: false });
@@ -1704,6 +1706,18 @@ async function handleAction(action, element, event) {
       renderTopbar(true);
       return;
     }
+    case "accent-reset": {
+      // The client's reset goes back to system brightness and the house terracotta
+      // (SettingsStore.resetTheme); this reset does the same, so both front ends answer
+      // "Zurücksetzen" alike. The dialog is re-rendered so the chips and the field show it.
+      window.SaphireAccent.write(null);
+      state.themeChoice = "system";
+      ui.setThemeChoice("system");
+      renderTopbar(true);
+      openAccount();
+      await repaintFavicon();
+      return;
+    }
     case "logout": {
       const confirmed = await ui.confirmDialog({
         title: "Abmelden?",
@@ -2271,10 +2285,12 @@ function closePopover() {
    ====================================================================== */
 
 function openAccount() {
-  ui.openDialog({
+  const dialog = ui.openDialog({
     title: "Konto",
     body: views.accountHTML(app),
   });
+  const body = dialog?.querySelector(".modal-body");
+  if (body) mountColorField(body, { onCommit: repaintFavicon });
 }
 
 /* ======================================================================
@@ -2641,6 +2657,35 @@ function watchSystemTheme() {
       renderTopbar(true);
     }
   });
+}
+
+// The favicon is a file request, so a picked accent can only reach it as a data URI of the
+// asset with both fills swapped — the inline logos take the accent through CSS variables.
+let logoAsset = null;
+async function repaintFavicon() {
+  const link = document.querySelector('link[rel="icon"]');
+  if (!link) return;
+  const accent = window.SaphireAccent.read();
+  if (!accent) {
+    link.href = "assets/saphire_logo.svg";
+    return;
+  }
+  try {
+    if (logoAsset === null) {
+      const response = await fetch("assets/saphire_logo.svg");
+      if (!response.ok) throw new Error("logo asset");
+      logoAsset = await response.text();
+    }
+    const A = window.SaphireAccent;
+    // The glyph rule of saphire_logo.dart: cream while white clears the tile 3:1, ink on a pale pick.
+    const glyph = A.contrastRatio([255, 255, 255], A.hexToRgb(accent)) >= 3 ? "#FAF9F5" : "#1F1E1D";
+    // One pass, not two replaceAll calls: a pick of the cream #FAF9F5 would otherwise be
+    // swallowed by the second pass, which then also repaints the tile the first pass created.
+    const svg = logoAsset.replace(/#D97757|#FAF9F5/g, (m) => (m === "#D97757" ? accent : glyph));
+    link.href = "data:image/svg+xml," + encodeURIComponent(svg);
+  } catch (_) {
+    link.href = "assets/saphire_logo.svg";
+  }
 }
 
 /* Start. */
