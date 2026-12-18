@@ -261,6 +261,22 @@ void main() {
     expect(wiring.session.isLoggedIn, false);
   });
 
+  // A rate-limited or temporarily unreachable server is not a lost login: the stored token
+  // must stay so the next start works without typing the password again.
+  testWidgets('a rate-limited session check keeps the stored session', (
+    tester,
+  ) async {
+    final wiring = await openHome(
+      tester,
+      userStatus: 429,
+      userBody: {'error': 'too many requests from this address, try again later'},
+    );
+
+    expect(find.textContaining('too many requests'), findsOneWidget);
+    expect(wiring.session.isLoggedIn, true);
+    expect(wiring.session.token, 'a' * 64);
+  });
+
   // The page shows no invented playlists; the Playlists page is where the user's own are.
   testWidgets('the home page has no static playlist rows', (tester) async {
     await openHome(tester);

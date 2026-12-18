@@ -1,6 +1,7 @@
 import { ApiError, createApi } from "./api.js";
 import { mountColorField } from "./colorfield.js";
 import { icon } from "./icons.js";
+import { carryManualPositions, serverRemovalTarget } from "./queue_ops.js";
 import * as ui from "./ui.js";
 import * as views from "./views.js";
 
@@ -1227,22 +1228,7 @@ async function refreshQueue({ preserveCurrent = true, fromWrite = false } = {}) 
       .filter((entry) => entry.manual)
       .map((entry) => ({ position: Number(entry.position), trackId: Number(entry.track_id) }));
     const fetched = (entries || []).map((entry) => ({ ...entry, position: Number(entry.position) }));
-    const claimed = new Set();
-    const manual = new Set();
-    for (const old of manualBefore) {
-      let candidate = fetched.find((entry) => (
-        Number(entry.track_id) === old.trackId && Number(entry.position) === old.position && !claimed.has(Number(entry.position))
-      ));
-      if (!candidate) {
-        candidate = fetched.find((entry) => (
-          Number(entry.track_id) === old.trackId && !claimed.has(Number(entry.position))
-        ));
-      }
-      if (candidate) {
-        claimed.add(Number(candidate.position));
-        manual.add(Number(candidate.position));
-      }
-    }
+    const manual = carryManualPositions(manualBefore, fetched);
     state.manualPositions = manual;
     state.queue = fetched.map((entry) => ({ ...entry, manual: manual.has(Number(entry.position)) }));
     queueGeneration += 1;
@@ -1281,10 +1267,7 @@ async function removeQueueEntry(index) {
       .slice(0, index)
       .filter((row) => row.track_id === entry.track_id)
       .length;
-    const matches = server.filter((row) => row.track_id === entry.track_id);
-    const target = server.find((row) => (
-      Number(row.position) === Number(entry.position) && row.track_id === entry.track_id
-    )) || matches[occurrence] || matches[matches.length - 1];
+    const target = serverRemovalTarget(server, entry, occurrence);
     if (!target) {
       await refreshQueue({ fromWrite: true });
       return;

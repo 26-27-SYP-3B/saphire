@@ -123,9 +123,15 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _user = user);
     } on AuthException catch (error) {
       if (!mounted) return;
-      // The server just said this token is gone, so the app must not keep it:
-      // the router guard and the page then agree on the same session.
-      widget.repository.logout();
+      if (error.statusCode == 401) {
+        // Only a real 401 says the token is gone. A rate limit or a network error must not
+        // throw away a session that will work again when the server is reachable.
+        await widget.repository.logout();
+        if (!mounted) return;
+        setState(() => _note = error.message);
+        GoRouter.maybeOf(context)?.go('/login');
+        return;
+      }
       setState(() => _note = error.message);
     }
   }

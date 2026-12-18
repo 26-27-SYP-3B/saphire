@@ -14,6 +14,7 @@ import '../../../shared/widgets/track_art.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/data/local_library.dart';
 import '../../library/domain/local_playlist.dart';
+import '../../library/domain/local_track.dart';
 import '../../player/data/queue_repository.dart';
 import '../../player/domain/player.dart';
 import '../../player/domain/queue.dart';
@@ -125,19 +126,29 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
 
   /// The rows of the open playlist. A local playlist numbers its songs by their place, a
   /// server playlist by the position the server gave them; both are 1-based and contiguous.
-  List<({int position, String title, int trackId})> get _selectedSongs {
+  List<({int position, String title, int trackId, LocalTrack? local})> get _selectedSongs {
     if (_isLocal) {
       final playlist = _selectedLocal;
       if (playlist == null) return const [];
       return [
         for (var i = 0; i < playlist.songs.length; i++)
-          (position: i + 1, title: playlist.songs[i].title, trackId: -1),
+          (
+            position: i + 1,
+            title: playlist.songs[i].title,
+            trackId: -1,
+            local: playlist.songs[i],
+          ),
       ];
     }
     final songs = _selected?.songs ?? const <PlaylistSong>[];
     return [
       for (final song in songs)
-        (position: song.position, title: song.title, trackId: song.trackId),
+        (
+          position: song.position,
+          title: song.title,
+          trackId: song.trackId,
+          local: null,
+        ),
     ];
   }
 
@@ -357,15 +368,19 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         return 'Bitte einen Titel eingeben, der noch nicht vergeben ist.';
       }
       final stored = await _takeCover('local:${created.name}');
+      await _local.pendingWrites;
+      final saveError = _local.takeWriteError();
       if (!mounted) return null;
       setState(() {
         _selectedLocal = created;
         _selected = null;
         _song = -1;
-        _note = stored
-            ? 'Playlist „${created.name}“ angelegt.'
-            : 'Playlist „${created.name}“ angelegt. Das Bild konnte nicht gespeichert werden.';
-        _noteFailed = !stored;
+        final note = saveError ??
+            (stored
+                ? 'Playlist „${created.name}“ angelegt.'
+                : 'Playlist „${created.name}“ angelegt. Das Bild konnte nicht gespeichert werden.');
+        _note = note;
+        _noteFailed = saveError != null || !stored;
       });
       return null;
     }
@@ -516,10 +531,13 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       }
       _local.removePlaylist(playlist);
       await _covers.remove('local:$name');
+      await _local.pendingWrites;
+      final saveError = _local.takeWriteError();
+      if (!mounted) return;
       setState(() {
         _selectedLocal = null;
-        _note = 'Playlist „$name“ gelöscht.';
-        _noteFailed = false;
+        _note = saveError ?? 'Playlist „$name“ gelöscht.';
+        _noteFailed = saveError != null;
         _busy = false;
       });
       return;
@@ -611,8 +629,12 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       if (playlist == null) return;
 
       _local.addToPlaylist(playlist, _local.tracks[index]);
+      await _local.pendingWrites;
+      final saveError = _local.takeWriteError();
+      if (!mounted) return;
       setState(() {
-        _note = 'Song an Position ${playlist.songs.length} eingefügt.';
+        _note = saveError ?? 'Song an Position ${playlist.songs.length} eingefügt.';
+        _noteFailed = saveError != null;
         _song = -1;
       });
       return;
@@ -658,9 +680,13 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         return;
       }
 
+      _local.removeFromPlaylist(playlist, position - 1);
+      await _local.pendingWrites;
+      final saveError = _local.takeWriteError();
+      if (!mounted) return;
       setState(() {
-        _local.removeFromPlaylist(playlist, position - 1);
-        _note = 'Position $position entfernt.';
+        _note = saveError ?? 'Position $position entfernt.';
+        _noteFailed = saveError != null;
       });
       return;
     }
@@ -707,19 +733,21 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// Puts one row of the open playlist into the queue without starting it. A server row is
   /// appended through the queue endpoint; a device row goes into the stored queue.
   Future<void> _queueSong(
-    ({int position, String title, int trackId}) song,
+    ({int position, String title, int trackId, LocalTrack? local}) song,
   ) async {
     _noteFailed = false;
     if (_isLocal) {
-      final tracks = [
-        for (final track in _local.tracks)
-          if (track.title == song.title) track,
-      ];
-      if (tracks.isEmpty) return;
-      _local.addToQueue(tracks.first);
+      final track = song.local;
+      if (track == null) return;
+      _local.addToQueue(track);
       await widget.player.syncLocalQueue(_local.queue);
+      await _local.pendingWrites;
+      final saveError = _local.takeWriteError();
       if (mounted) {
-        setState(() => _note = '${song.title} in die Warteschlange gelegt.');
+        setState(() {
+          _note = saveError ?? '${song.title} in die Warteschlange gelegt.';
+          _noteFailed = saveError != null;
+        });
       }
       return;
     }
@@ -746,7 +774,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// Adds a row of the open playlist to another playlist, which is what the three-dot menu
   /// offers besides the queue and the removal.
   Future<void> _copySongTo(
-    ({int position, String title, int trackId}) song,
+    ({int position, String title, int trackId, LocalTrack? local}) song,
   ) async {
     _noteFailed = false;
     if (_isLocal) {
@@ -766,13 +794,16 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       );
       if (picked == null || !mounted) return;
       final target = targets.firstWhere((playlist) => playlist.name == picked);
-      final track = [
-        for (final track in _local.tracks)
-          if (track.title == song.title) track,
-      ];
-      if (track.isEmpty) return;
-      _local.addToPlaylist(target, track.first);
-      setState(() => _note = 'Song zur Playlist „${target.name}“ hinzugefügt.');
+      final track = song.local;
+      if (track == null) return;
+      _local.addToPlaylist(target, track);
+      await _local.pendingWrites;
+      final saveError = _local.takeWriteError();
+      if (!mounted) return;
+      setState(() {
+        _note = saveError ?? 'Song zur Playlist „${target.name}“ hinzugefügt.';
+        _noteFailed = saveError != null;
+      });
       return;
     }
 
@@ -1166,7 +1197,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   /// artist and length come from the library the page read; a local playlist holds the whole
   /// song, so its tags are already there.
   Track? _trackFor(
-    ({int position, String title, int trackId}) song,
+    ({int position, String title, int trackId, LocalTrack? local}) song,
     int index,
   ) {
     if (_isLocal) {

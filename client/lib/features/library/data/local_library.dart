@@ -12,17 +12,13 @@ const _key = 'local_library';
 const _playlistsKey = 'local_playlists';
 const _queueKey = 'local_queue';
 
-/// A cover is stored with the song, in the same keychain entry as the library. It is cut off
-/// at this size so a folder of photos cannot fill the secure storage; the tags still name the
-/// title, artist and album of such a song.
-const _maxStoredCoverBytes = 128 * 1024;
+/// The most songs the local library keeps. One folder pick already stops at 500 songs; the cap
+/// keeps many picks from turning the single secure-storage value into an unbounded blob.
+const maxLocalTracks = 2000;
 
-/// The songs the user added from their own device, plus the playlists and the queue made
-/// from them. Only title and path are stored; the file stays where it is, the app never
-/// copies it, which is why a moved or deleted file is only noticed when it is played.
-///
-/// Playlists and the queue only refer to local songs. They live beside the songs rather
-/// than in separate stores, so a single write keeps the three lists in step.
+/// A local library, its playlists and its queue live in the device's secure storage. Only
+/// title and path are stored; the file stays where it is, the app never copies it, which is
+/// why a moved or deleted file is only noticed when it is played. Covers stay in memory.
 class LocalLibrary {
   LocalLibrary([this._storage]);
 
@@ -42,27 +38,48 @@ class LocalLibrary {
   /// so the page names the queue by this. Not stored: a restart starts a new queue.
   String? queueOrigin;
 
+  /// The storage operations are chained so parallel writes cannot overtake each other on the
+  /// web plugin, and only the key that changed is written.
+  Future<void> _pending = Future<void>.value();
+  String? lastWriteError;
+
+  Future<void> get pendingWrites => _pending;
+
+  /// The last write failure, cleared when read, so a page can tell the user that a change only
+  /// lived in memory.
+  String? takeWriteError() {
+    final error = lastWriteError;
+    lastWriteError = null;
+    return error;
+  }
+
   /// A broken keychain must not keep the app from starting: it then looks like a first
-  /// run, the same way SessionStore handles it.
+  /// run, the same way SessionStore handles it. Each list is read on its own, so one corrupt
+  /// value does not throw the other two away.
   static Future<LocalLibrary> restore() async {
     const storage = FlutterSecureStorage();
     final library = LocalLibrary(storage);
     try {
       library.tracks.addAll(_readTracks(await storage.read(key: _key)));
-      for (final entry
-          in _decode(await storage.read(key: _playlistsKey)) as List) {
-        final data = entry as Map<String, dynamic>;
-        library.playlists.add(
-          LocalPlaylist(
-            name: data['name'] as String,
-            songs: _tracks(data['songs']),
-          ),
-        );
+    } catch (_) {}
+    try {
+      final raw = _decode(await storage.read(key: _playlistsKey));
+      if (raw is List) {
+        for (final entry in raw) {
+          try {
+            if (entry is! Map<String, dynamic>) continue;
+            final name = entry['name'];
+            if (name is! String) continue;
+            library.playlists.add(LocalPlaylist(name: name, songs: _tracks(entry['songs'])));
+          } catch (_) {}
+        }
       }
-      library.queue.addAll(_readTracks(await storage.read(key: _queueKey)));
-    } catch (_) {
-      return LocalLibrary(storage);
-    }
+    } catch (_) {}
+    try {
+      final saved = _readQueue(await storage.read(key: _queueKey));
+      library.queue.addAll(saved.tracks);
+      library.handAdded.addAll(saved.manual);
+    } catch (_) {}
     return library;
   }
 
@@ -83,7 +100,7 @@ class LocalLibrary {
       bytes: bytes,
       metadata: metadata,
     );
-    if (refusal == null) _write();
+    if (refusal == null) _writeLibrary();
     return refusal;
   }
 
@@ -113,6 +130,9 @@ class LocalLibrary {
     if (path != null && tracks.any((track) => track.path == path)) {
       return 'ist schon in der Bibliothek';
     }
+    if (tracks.length >= maxLocalTracks) {
+      return 'die lokale Bibliothek ist voll (höchstens $maxLocalTracks Songs)';
+    }
 
     // The tags are what the file says about itself. A file with none keeps its name as the
     // title and the empty values; the pages show "Unbekannter Künstler" and a placeholder cover.
@@ -126,7 +146,9 @@ class LocalLibrary {
       LocalTrack(
         title: tagged == null || tagged.isEmpty ? nameOnly : tagged,
         path: path,
-        bytes: bytes,
+        // A device file is played from its path; keeping its bytes would hold the whole
+        // song in memory for the session. Browser picks have no path and need the bytes.
+        bytes: path == null ? bytes : null,
         artist: tags.artist,
         album: tags.album,
         genre: tags.genre,
@@ -173,7 +195,10 @@ class LocalLibrary {
           metadata: file.path == null ? emptyLocalMetadata : tags[tagIndex++],
         ),
     ];
-    if (answers.any((answer) => answer == null)) _write();
+    if (answers.any((answer) => answer == null)) {
+      _writeLibrary();
+      await _pending;
+    }
     return answers;
   }
 
@@ -196,7 +221,7 @@ class LocalLibrary {
 
     final playlist = LocalPlaylist(name: clean);
     playlists.add(playlist);
-    _write();
+    _writePlaylists();
     return playlist;
   }
 
@@ -204,17 +229,17 @@ class LocalLibrary {
   /// server playlist leaves the shared songs alone.
   void removePlaylist(LocalPlaylist playlist) {
     playlists.remove(playlist);
-    _write();
+    _writePlaylists();
   }
 
   void addToPlaylist(LocalPlaylist playlist, LocalTrack track) {
     playlist.songs.add(track);
-    _write();
+    _writePlaylists();
   }
 
   void removeFromPlaylist(LocalPlaylist playlist, int index) {
     playlist.songs.removeAt(index);
-    _write();
+    _writePlaylists();
   }
 
   void setQueue(List<LocalTrack> tracks, {String? fromName}) {
@@ -224,20 +249,20 @@ class LocalLibrary {
     // A fill comes from one list, so nothing in it was put there by hand.
     handAdded.clear();
     queueOrigin = fromName;
-    _write();
+    _writeQueue();
   }
 
   void addToQueue(LocalTrack track) {
     queue.add(track);
     handAdded.add(track);
-    _write();
+    _writeQueue();
   }
 
   void removeFromQueue(int index) {
     if (index < 0 || index >= queue.length) return;
     handAdded.remove(queue[index]);
     queue.removeAt(index);
-    _write();
+    _writeQueue();
   }
 
   /// Moves one row to another slot, 1-based like the server queue, so a page moves rows the
@@ -251,59 +276,75 @@ class LocalLibrary {
 
     final row = queue.removeAt(from - 1);
     queue.insert(to - 1, row);
-    _write();
+    _writeQueue();
     return true;
   }
 
   void clearQueue() {
     queue.clear();
     handAdded.clear();
-    _write();
+    _writeQueue();
   }
 
-  /// Writes are chained: a folder import adds hundreds of songs at once, and three writes
-  /// to the same keys in parallel are not something the web plugin can handle. The values
-  /// are read when the write runs, so the last one always stores the newest list.
-  Future<void> _pending = Future.value();
-
-  void _write() {
+  /// Writes are chained: a folder import adds hundreds of songs at once, and writes to the
+  /// same key in parallel are not something the web plugin can handle. Each list writes only
+  /// its own key, not the whole library on every queue change.
+  void _enqueue(String key, String value) {
     _pending = _pending.then((_) async {
       final storage = _storage;
       if (storage == null) return;
       try {
-        await storage.write(key: _key, value: jsonEncode(_json(tracks)));
-        await storage.write(
-          key: _playlistsKey,
-          value: jsonEncode([
-            for (final playlist in playlists)
-              {'name': playlist.name, 'songs': _json(playlist.songs)},
-          ]),
-        );
-        await storage.write(key: _queueKey, value: jsonEncode(_json(queue)));
+        await storage.write(key: key, value: value);
       } catch (_) {
-        // In memory the lists still work for this run, which is all a broken keychain allows.
+        lastWriteError = 'Der lokale Speicher konnte nicht gespeichert werden.';
       }
     });
   }
 
+  void _writeLibrary() => _enqueue(_key, jsonEncode(_json(tracks)));
+
+  void _writePlaylists() => _enqueue(
+    _playlistsKey,
+    jsonEncode([
+      for (final playlist in playlists)
+        {'name': playlist.name, 'songs': _json(playlist.songs)},
+    ]),
+  );
+
+  void _writeQueue() => _enqueue(_queueKey, jsonEncode(_jsonQueue()));
+
   /// Only a path survives a restart. The bytes of a browser pick live in memory for one
   /// session, so storing its title alone would restore a song that can never be opened.
+  /// Covers are not stored either: a few hundred covers would make the secure-storage entry
+  /// too big, and a cover is only decoration.
+  static Map<String, Object?>? _jsonTrack(LocalTrack track) {
+    final path = track.path;
+    if (path == null || path.isEmpty) return null;
+    return {
+      'title': track.title,
+      'path': path,
+      'artist': track.artist,
+      'album': track.album,
+      'genre': track.genre,
+      'year': track.year,
+      'duration_ms': track.durationMs,
+    };
+  }
+
   static List<Map<String, Object?>> _json(List<LocalTrack> tracks) => [
-    for (final track in tracks)
-      if (track.path != null)
-        {
-          'title': track.title,
-          'path': track.path,
-          'artist': track.artist,
-          'album': track.album,
-          'genre': track.genre,
-          'year': track.year,
-          'duration_ms': track.durationMs,
-          if (track.cover != null &&
-              track.cover!.length <= _maxStoredCoverBytes)
-            'cover': base64Encode(track.cover!),
-        },
+    for (final track in tracks) ?_jsonTrack(track),
   ];
+
+  List<Map<String, Object?>> _jsonQueue() {
+    final rows = <Map<String, Object?>>[];
+    for (final track in queue) {
+      final row = _jsonTrack(track);
+      if (row == null) continue;
+      if (handAdded.contains(track)) row['manual'] = true;
+      rows.add(row);
+    }
+    return rows;
+  }
 
   /// The stored value of a list, decoded. A missing list is an empty one.
   static Object? _decode(String? saved) =>
@@ -313,26 +354,51 @@ class LocalLibrary {
 
   static List<LocalTrack> _tracks(Object? data) {
     final tracks = <LocalTrack>[];
-    for (final entry in data as List? ?? const []) {
-      final row = entry as Map<String, dynamic>;
-      final path = row['path'] as String?;
-      // A browser pick never survives a restart: an older version stored its title without
-      // bytes, so such a row must not come back as a song that can never be opened.
-      if (path == null || path.isEmpty) continue;
-      final cover = row['cover'] as String?;
-      tracks.add(
-        LocalTrack(
-          title: row['title'] as String,
-          path: path,
-          artist: row['artist'] as String? ?? '',
-          album: row['album'] as String? ?? '',
-          genre: row['genre'] as String? ?? '',
-          year: (row['year'] as num?)?.toInt() ?? 0,
-          durationMs: (row['duration_ms'] as num?)?.toInt() ?? 0,
-          cover: cover == null ? null : base64Decode(cover),
-        ),
-      );
+    if (data is! List) return tracks;
+    for (final entry in data) {
+      try {
+        if (entry is! Map<String, dynamic>) continue;
+        final track = _trackFromRow(entry);
+        if (track != null) tracks.add(track);
+      } catch (_) {
+        // One broken row is dropped; the songs beside it still come back.
+      }
     }
     return tracks;
+  }
+
+  static ({List<LocalTrack> tracks, Set<LocalTrack> manual}) _readQueue(
+    String? saved,
+  ) {
+    final tracks = <LocalTrack>[];
+    final manual = <LocalTrack>{};
+    final data = _decode(saved);
+    if (data is! List) return (tracks: tracks, manual: manual);
+    for (final entry in data) {
+      try {
+        if (entry is! Map<String, dynamic>) continue;
+        final track = _trackFromRow(entry);
+        if (track == null) continue;
+        tracks.add(track);
+        if (entry['manual'] == true) manual.add(track);
+      } catch (_) {}
+    }
+    return (tracks: tracks, manual: manual);
+  }
+
+  static LocalTrack? _trackFromRow(Map<String, dynamic> row) {
+    final path = row['path'] as String?;
+    // A browser pick never survives a restart: an older version stored its title without
+    // bytes, so such a row must not come back as a song that can never be opened.
+    if (path == null || path.isEmpty) return null;
+    return LocalTrack(
+      title: row['title'] as String,
+      path: path,
+      artist: row['artist'] as String? ?? '',
+      album: row['album'] as String? ?? '',
+      genre: row['genre'] as String? ?? '',
+      year: (row['year'] as num?)?.toInt() ?? 0,
+      durationMs: (row['duration_ms'] as num?)?.toInt() ?? 0,
+    );
   }
 }

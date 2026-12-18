@@ -78,14 +78,18 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let stream_row = session::StreamSession {
         token_hash: session::hash_token(&stream_token),
         user_id: found.id,
+        session_hash: row.token_hash.clone(),
         expires_at: now + session::SESSION_TTL_SECONDS,
     };
 
     // Only the hashes are stored; this answer is the one time the client sees the tokens.
     let saved = db::call(&state.db, move |conn| {
         let tx = conn.transaction().map_err(db::failure)?;
-        // A login that never plays a song would otherwise leave a stream row forever once it
-        // expired; dropping the expired ones here keeps the table to the active tokens.
+        // A login that never returns, or a stream row whose session is gone, would otherwise
+        // leave rows forever once expired; dropping expired rows here keeps both tables to
+        // the active tokens.
+        tx.execute("DELETE FROM session WHERE expires_at <= ?1", (now,))
+            .map_err(db::failure)?;
         tx.execute("DELETE FROM stream_session WHERE expires_at <= ?1", (now,))
             .map_err(db::failure)?;
         session::insert(&tx, &row)?;

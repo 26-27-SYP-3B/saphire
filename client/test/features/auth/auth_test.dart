@@ -99,11 +99,9 @@ void main() {
 
     expect(
       () => AuthRepository(dio, SessionStore()).register(username: 'lukas', password: 'geheim123'),
-      throwsA(isA<AuthException>().having(
-        (error) => error.message,
-        'message',
-        'too many registrations from this address',
-      )),
+      throwsA(isA<AuthException>()
+          .having((error) => error.message, 'message', 'too many registrations from this address')
+          .having((error) => error.statusCode, 'statusCode', 429)),
     );
   });
 
@@ -402,7 +400,7 @@ void main() {
     await fillForm(tester, password: 'short');
     await submit(tester, 'Anmelden');
 
-    expect(find.text('Passwort: mindestens 8 Zeichen'), findsOneWidget);
+    expect(find.text('Passwort: mindestens 8 Bytes'), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
   });
 

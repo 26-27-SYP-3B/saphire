@@ -90,10 +90,10 @@ pub fn validate(username: &str, password: &str) -> Option<String> {
         return Some("username may only contain letters, digits, underscore, dot and hyphen".to_string());
     }
     if password.len() < MIN_PASSWORD_LEN {
-        return Some("password must be at least 8 characters".to_string());
+        return Some("password must be at least 8 bytes".to_string());
     }
     if password.len() > MAX_PASSWORD_LEN {
-        return Some("password must be at most 72 characters".to_string());
+        return Some("password must be at most 72 bytes".to_string());
     }
     if password.chars().any(sanitize::is_control) {
         return Some("password must not contain control characters".to_string());

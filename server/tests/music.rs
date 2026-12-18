@@ -699,6 +699,34 @@ async fn a_refusal_after_the_file_was_written_removes_it() {
     assert!(left.is_empty(), "the refused upload left files behind: {left:?}");
 }
 
+// A full account is refused before a body is decoded or a file is left behind.
+#[tokio::test]
+async fn an_upload_from_a_full_account_is_refused_without_leaving_a_file() {
+    let test = common::setup().await;
+    let token = common::token(&test, "lukas", "valid-password").await;
+    let user_id = common::run(&test, |conn| user::get_by_username(conn, "lukas")).await.id;
+    common::run(&test, move |conn| {
+        conn.execute(
+            "INSERT INTO track (user_id, title, stored_name, size, content_type, uploaded_at)
+             VALUES (?1, 'full', 'existing.wav', ?2, 'audio/wav', 0)",
+            (user_id, music::MAX_LIBRARY_BYTES),
+        )
+        .map_err(db::failure)?;
+        Ok(())
+    })
+    .await;
+
+    // Not audio: the old code would answer 400 after writing and decoding it, so a 507 here
+    // proves the quota check happened before the body was processed.
+    let reply = common::upload(&test, &token, "file", "new.wav", &common::not_audio()).await;
+    assert_eq!(reply.status, StatusCode::INSUFFICIENT_STORAGE, "upload to a full account -> {} ({})", reply.status, reply.body);
+    let left: Vec<_> = std::fs::read_dir(&test.library)
+        .expect("read the library folder")
+        .map(|entry| entry.expect("a folder entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "a refused upload left files behind: {left:?}");
+}
+
 // Both caps are answered with a 507 and a sentence that says what to do; the test is here
 // because reaching them through the API would need four gigabytes.
 #[tokio::test]
@@ -1214,8 +1242,8 @@ async fn a_stream_token_plays_a_song_without_a_session_header() {
     let token_hash = session::hash_token(&expired_token);
     common::run(&test, move |conn| {
         conn.execute(
-            "INSERT INTO stream_session (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
-            (&token_hash, user_id, now - 1),
+            "INSERT INTO stream_session (token_hash, user_id, session_hash, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            (&token_hash, user_id, "some-session-hash", now - 1),
         )
         .map_err(db::failure)?;
         Ok(())
@@ -1224,7 +1252,23 @@ async fn a_stream_token_plays_a_song_without_a_session_header() {
 
     let reply = read_stream(&test, &format!("/api/music/{id}?token={expired_token}"), "").await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "expired query token -> {}", reply.status);
-    assert_eq!(common::count(&test, "stream_session").await, 1, "expired stream token was not dropped");
+
+    // A stream row from an older schema (no session link) must not bypass logout revocation;
+    // it is refused and dropped as well.
+    let legacy_token = "d".repeat(64);
+    let legacy_hash = session::hash_token(&legacy_token);
+    common::run(&test, move |conn| {
+        conn.execute(
+            "INSERT INTO stream_session (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
+            (&legacy_hash, user_id, now + 3600),
+        )
+        .map_err(db::failure)?;
+        Ok(())
+    })
+    .await;
+    let reply = read_stream(&test, &format!("/api/music/{id}?token={legacy_token}"), "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "legacy stream token without session link -> {}", reply.status);
+    assert_eq!(common::count(&test, "stream_session").await, 1, "expired or legacy stream tokens were not dropped");
 }
 
 /// The answers before the first byte, which are the only ones that can still use the JSON error
