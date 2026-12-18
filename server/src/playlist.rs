@@ -1,4 +1,4 @@
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{delete, get, post};
@@ -85,6 +85,14 @@ pub fn ensure_tables(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             position INTEGER NOT NULL,
             added_at INTEGER NOT NULL
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS playlist_user_id ON playlist(user_id)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS playlist_song_playlist_position ON playlist_song(playlist_id, position)",
         (),
     )?;
     Ok(())
@@ -359,7 +367,7 @@ async fn handle_list(State(state): State<AppState>, req: Request) -> Response {
     }
 }
 
-async fn handle_get(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+async fn handle_get(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
@@ -382,7 +390,7 @@ async fn handle_get(State(state): State<AppState>, id: Path<String>, req: Reques
 }
 
 /// The song is added at the end, and the answer says which position it got.
-async fn handle_add_song(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+async fn handle_add_song(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
@@ -421,7 +429,7 @@ async fn handle_add_song(State(state): State<AppState>, id: Path<String>, req: R
     }
 }
 
-async fn handle_remove_song(State(state): State<AppState>, ids: Path<(String, String)>, req: Request) -> Response {
+async fn handle_remove_song(State(state): State<AppState>, ids: crate::pathvalue::PathTextPair, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
@@ -432,11 +440,11 @@ async fn handle_remove_song(State(state): State<AppState>, ids: Path<(String, St
         Err(response) => return response,
     };
 
-    let id = match pathvalue::parse_positive(&ids.0 .0, "playlist id") {
+    let id = match pathvalue::parse_positive(&ids.0, "playlist id") {
         Ok(id) => id,
         Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
     };
-    let position = match pathvalue::parse_positive(&ids.0 .1, "position") {
+    let position = match pathvalue::parse_positive(&ids.1, "position") {
         Ok(position) => position,
         Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
     };
@@ -455,7 +463,7 @@ async fn handle_remove_song(State(state): State<AppState>, ids: Path<(String, St
     }
 }
 
-async fn handle_delete(State(state): State<AppState>, id: Path<String>, req: Request) -> Response {
+async fn handle_delete(State(state): State<AppState>, id: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);

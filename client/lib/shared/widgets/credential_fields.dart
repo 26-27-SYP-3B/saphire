@@ -39,7 +39,7 @@ class CredentialFields extends StatelessWidget {
           final text = value ?? '';
           // The server counts UTF-8 bytes, not characters: an ä is two bytes.
           // Counting the same here stops long passwords before the request.
-          if (utf8.encode(text).length < 8) return 'Passwort: mindestens 8 Zeichen';
+          if (utf8.encode(text).length < 8) return 'Passwort: mindestens 8 Bytes';
           if (utf8.encode(text).length > 72) return 'Passwort: höchstens 72 Bytes';
           if (text.codeUnits.any((unit) => unit < 0x20 || unit == 0x7f)) {
             return 'Passwort: keine Kontrollzeichen';

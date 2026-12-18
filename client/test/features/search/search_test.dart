@@ -38,7 +38,9 @@ Future<Wiring> openSearch(
   LocalLibrary? local,
   FakePlayer? audio,
 }) async {
-  tester.view..physicalSize = const Size(1200, 900)..devicePixelRatio = 1.0;
+  tester.view
+    ..physicalSize = const Size(1200, 900)
+    ..devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
@@ -70,7 +72,9 @@ Future<Wiring> openSearch(
 }
 
 void main() {
-  testWidgets('a search finds a server song by its artist and plays it', (tester) async {
+  testWidgets('a search finds a server song by its artist and plays it', (
+    tester,
+  ) async {
     final audio = FakePlayer();
     addTearDown(audio.dispose);
     await openSearch(tester, audio: audio);
@@ -80,6 +84,15 @@ void main() {
 
     expect(find.text('Bohne'), findsOneWidget);
     expect(find.text('Neutrone (Remix)'), findsNothing);
+    // The answer is grouped by what the songs belong to, so an album or artist hit is
+    // reachable from the search and not only a song row.
+    expect(find.text('Songs'), findsOneWidget);
+    // The sidebar has the same view chips; the result sections add their own headings.
+    expect(find.text('Alben'), findsWidgets);
+    expect(find.text('Künstler*innen'), findsWidgets);
+    expect(find.text('Gemüse'), findsOneWidget);
+    expect(find.text('Album · 1 Song'), findsOneWidget);
+    expect(find.text('Anna'), findsOneWidget);
 
     await tester.tap(find.text('Bohne'));
     await tester.pumpAndSettle();
@@ -104,11 +117,13 @@ void main() {
     expect(audio.opened.single, startsWith('data:audio/mpeg'));
   });
 
-  testWidgets('nothing found says so instead of showing the whole library', (tester) async {
+  testWidgets('nothing found says so instead of showing the whole library', (
+    tester,
+  ) async {
     await openSearch(tester);
     await tester.enterText(find.byType(TextField), 'xyz');
     await tester.pumpAndSettle();
 
-    expect(find.text('Keine Songs gefunden.'), findsOneWidget);
+    expect(find.textContaining('Keine Treffer für „xyz“.'), findsOneWidget);
   });
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_rusqlite::{rusqlite, Connection};
 
-use crate::{music, playlist, queue, respond::Failure, session};
+use crate::{music, playlist, queue, respond::Failure, session, user};
 
 pub type Db = Arc<Mutex<Connection>>;
 
@@ -32,14 +32,13 @@ where
     }
 }
 
-/// Turns what the driver reported into the answer the endpoint can give. The only UNIQUE the
-/// server depends on is the username, so a constraint failure is treated as that one — the same
-/// way the Go version reads the message instead of the driver's code, because the driver reports
-/// every constraint violation as one code.
+/// Turns what the driver reported into the answer the endpoint can give. Only the username
+/// constraint is answered with its documented 409; every other UNIQUE column is an internal
+/// database failure, not "username is not available".
 pub fn failure(error: rusqlite::Error) -> Failure {
     match error {
         rusqlite::Error::QueryReturnedNoRows => Failure::NoRows,
-        _ if error.to_string().contains("UNIQUE constraint failed") => Failure::Unique,
+        _ if error.to_string().contains("UNIQUE constraint failed: user.username") => Failure::Unique,
         _ => Failure::Db(error.to_string()),
     }
 }
@@ -66,8 +65,8 @@ pub async fn open_db_with(path: &str) -> Result<Db, Failure> {
         // Note: the schema changed (name/email -> username/password_hash). An old saphire.db
         // is not migrated; `CREATE TABLE IF NOT EXISTS` keeps it as it is, so delete it for a
         // fresh start.
-        ensure_user_table(conn).map_err(failure)?;
-        ensure_session_table(conn).map_err(failure)?;
+        user::ensure_table(conn).map_err(failure)?;
+        session::ensure_table(conn).map_err(failure)?;
         session::ensure_stream_table(conn).map_err(failure)?;
         // The library tables live in their own domain files. The same for playlists and the
         // queue.
@@ -83,29 +82,4 @@ pub async fn open_db_with(path: &str) -> Result<Db, Failure> {
 
 pub async fn open_db() -> Result<Db, Failure> {
     open_db_with(&db_path()).await
-}
-
-fn ensure_user_table(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS user (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL
-        )",
-        (),
-    )?;
-    Ok(())
-}
-
-fn ensure_session_table(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS session (
-            token_hash TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES user(id),
-            created_at INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL
-        )",
-        (),
-    )?;
-    Ok(())
 }

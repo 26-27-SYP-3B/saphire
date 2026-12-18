@@ -5,8 +5,8 @@ import '../utils/audio_format.dart';
 import '../utils/pick_audio.dart';
 
 /// The songs inside a folder, so a whole album can be added in one go. Only the first
-/// bytes are read: that is all the format check needs, and the player opens the file by
-/// its path anyway.
+/// 512 bytes are read: that is all the format check needs (text scan and signatures), and
+/// the player opens the file by its path anyway.
 ///
 /// Sub-folders are searched too, because a music folder is usually sorted by artist. A
 /// sub-folder that cannot be read costs the songs in it, not the rest; a folder that cannot be
@@ -43,7 +43,7 @@ Future<List<PickedLocal>> readFolder(String path) async {
 
 Future<Uint8List> _firstBytes(File file) async {
   final bytes = <int>[];
-  await for (final chunk in file.openRead(0, 12)) {
+  await for (final chunk in file.openRead(0, 512)) {
     bytes.addAll(chunk);
   }
   return Uint8List.fromList(bytes);

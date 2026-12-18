@@ -22,6 +22,14 @@ class SessionStore {
   String? _streamToken;
   int _expiresAt = 0;
 
+  /// Storage writes are chained so a save followed by a logout delete cannot finish out of
+  /// order and put the old token back.
+  Future<void> _pending = Future<void>.value();
+
+  /// Completes when every write/delete queued so far has finished. Tests and callers that
+  /// want to know the storage caught up can await this.
+  Future<void> get pendingWrites => _pending;
+
   /// The token the browser player puts in a stream URL. It is a separate secret, so a URL
   /// cannot be used to read playlists, the queue or the account.
   String? get streamToken => isLoggedIn ? _streamToken : null;
@@ -71,9 +79,12 @@ class SessionStore {
     _token = token;
     _streamToken = streamToken;
     _expiresAt = expiresAt;
-    // Storage only has to survive a restart, so the answer is not awaited and a
-    // failed write leaves the session working in memory.
-    _storage?.write(key: _key, value: jsonEncode({'token': token, 'stream_token': streamToken, 'expires_at': expiresAt})).ignore();
+    final value = jsonEncode({'token': token, 'stream_token': streamToken, 'expires_at': expiresAt});
+    _pending = _pending.then((_) async {
+      try {
+        await _storage?.write(key: _key, value: value);
+      } catch (_) {}
+    });
   }
 
   /// Awaited where the delete has to finish before the next write (the setup and the
@@ -82,8 +93,11 @@ class SessionStore {
     _token = null;
     _streamToken = null;
     _expiresAt = 0;
-    try {
-      await _storage?.delete(key: _key);
-    } catch (_) {}
+    _pending = _pending.then((_) async {
+      try {
+        await _storage?.delete(key: _key);
+      } catch (_) {}
+    });
+    await _pending;
   }
 }

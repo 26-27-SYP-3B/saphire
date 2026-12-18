@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use saphire_server::{app, clock, db, ratelimit, session};
+use saphire_server::{app, clock, db, ratelimit, session, user};
 
 #[tokio::test]
 async fn login_answers_by_the_documented_rules() {
@@ -115,6 +115,39 @@ async fn login_answers_by_the_documented_rules() {
 
     // Only the session of the real login is left, so the expired row was dropped by the lookup.
     assert_eq!(common::count(&test, "session").await, 1, "expired session was not dropped");
+}
+
+#[tokio::test]
+async fn a_login_drops_expired_session_and_stream_rows() {
+    let test = common::setup().await;
+    let reply = common::post(&test, "/api/register", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::CREATED, "register -> {} ({})", reply.status, reply.body);
+    let user_id = common::run(&test, |conn| user::get_by_username(conn, "lukas")).await.id;
+    let now = clock::unix_now();
+    let expired_session = session::hash_token(&"a".repeat(64));
+    let expired_stream = session::hash_token(&"b".repeat(64));
+    common::run(&test, move |conn| {
+        conn.execute(
+            "INSERT INTO session (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            (&expired_session, user_id, now - 100, now - 1),
+        )
+        .map_err(db::failure)?;
+        conn.execute(
+            "INSERT INTO stream_session (token_hash, user_id, session_hash, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            (&expired_stream, user_id, &expired_session, now - 1),
+        )
+        .map_err(db::failure)?;
+        Ok(())
+    })
+    .await;
+    assert_eq!(common::count(&test, "session").await, 1, "fixture session was not stored");
+    assert_eq!(common::count(&test, "stream_session").await, 1, "fixture stream row was not stored");
+
+    let reply = common::post(&test, "/api/login", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::OK, "login -> {} ({})", reply.status, reply.body);
+
+    assert_eq!(common::count(&test, "session").await, 1, "expired sessions were not cleaned before the login insert");
+    assert_eq!(common::count(&test, "stream_session").await, 1, "expired stream rows were not cleaned before the login insert");
 }
 
 #[tokio::test]

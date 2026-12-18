@@ -102,6 +102,63 @@ void main() {
     expect(LocalLibrary().isMp3(frameMp3()), true);
   });
 
+  test('a device path does not keep the whole file bytes in memory', () {
+    final library = LocalLibrary();
+    library.add(name: 'song.mp3', path: '/music/song.mp3', bytes: id3Mp3());
+
+    expect(library.tracks.single.path, '/music/song.mp3');
+    expect(library.tracks.single.bytes, null);
+  });
+
+  // A stored cover makes the secure-storage entry huge, so the cover is not persisted and an
+  // old row that still has one is read without it.
+  test('covers are not written to secure storage and old ones are ignored', () async {
+    useEmptyStorage();
+    final library = LocalLibrary(FlutterSecureStorage())
+      ..add(
+        name: 'song.mp3',
+        path: '/music/song.mp3',
+        metadata: (
+          title: 'Song',
+          artist: 'Artist',
+          album: 'Album',
+          genre: 'Genre',
+          year: 2024,
+          durationMs: 1000,
+          cover: Uint8List.fromList([1, 2, 3]),
+        ),
+      );
+    await library.pendingWrites;
+    final saved = await FlutterSecureStorage().read(key: 'local_library');
+    expect(saved, isNot(contains('cover')));
+
+    FlutterSecureStorage.setMockInitialValues({
+      'local_library':
+          '[{"title":"Song","path":"/music/song.mp3","cover":"AQID"}]',
+    });
+    final restored = await LocalLibrary.restore();
+    expect(restored.tracks.single.title, 'Song');
+    expect(restored.tracks.single.cover, null);
+  });
+
+  // A broken value in one key must not throw away the other keys; one bad row must not
+  // throw away the good songs beside it.
+  test('one broken key or row does not lose the rest of the local library', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'local_library': 'not json',
+      'local_playlists':
+          '[{"name":"Favoriten","songs":[{"title":"Song","path":"/music/song.mp3"}]}]',
+      'local_queue':
+          '[{"title":"bad"},{"title":"Song","path":"/music/song.mp3","manual":true}]',
+    });
+
+    final restored = await LocalLibrary.restore();
+
+    expect(restored.playlists.single.name, 'Favoriten');
+    expect(restored.queue.single.path, '/music/song.mp3');
+    expect(restored.handAdded.single.path, '/music/song.mp3');
+  });
+
   // The library keeps the path, not the file: a song must not be copied into the store.
   test('title and path survive a restart, the bytes do not', () async {
     useEmptyStorage();
@@ -152,6 +209,8 @@ void main() {
     expect(restored.playlists.single.songs.single.title, 'song.mp3');
     expect(restored.playlists.single.songs.single.path, '/music/song.mp3');
     expect(restored.queue.single.path, '/music/song.mp3');
+    // The row was added by hand, so it must still be marked as own after the restart.
+    expect(restored.handAdded.single.path, '/music/song.mp3');
   });
 
   // A pick in a browser has bytes only. Storing its title alone would restore a row that

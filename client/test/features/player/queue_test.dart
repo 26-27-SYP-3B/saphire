@@ -1,12 +1,12 @@
-import 'dart:typed_data';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:saphire_client/core/config/api_config.dart';
 import 'package:saphire_client/core/storage/session_store.dart';
 import 'package:saphire_client/features/library/data/local_library.dart';
+import 'package:saphire_client/features/library/domain/local_track.dart';
 import 'package:saphire_client/features/player/data/queue_repository.dart';
 import 'package:saphire_client/features/player/domain/player.dart';
 import 'package:saphire_client/features/player/domain/queue.dart';
@@ -322,7 +322,9 @@ void main() {
 
   // Only a row the player really opened was played. Pointing at a row is not playing it, so a
   // record is written when the player moves on from a row, not when it becomes current.
-  test('a row is recorded only when the player moves on from it', () async {
+  // "Zuletzt gespielt" is written when a song starts: a song that is playing has been played,
+  // so the current row is the first entry instead of missing until the player moves on.
+  test('a row is recorded when the player opens it', () async {
     final fake = FakePlayer();
     addTearDown(fake.dispose);
     final queue = PlaybackQueue();
@@ -337,18 +339,54 @@ void main() {
     expect(queue.history, isEmpty);
 
     await player.playCurrent();
-    // The row the player is on was not played before, so it is not recorded twice.
-    expect(queue.history, isEmpty);
-
-    await player.next();
     expect(queue.history.map((entry) => entry.title), ['a']);
 
     await player.next();
     expect(queue.history.map((entry) => entry.title), ['b', 'a']);
 
-    // The last row: nothing to move on from, so nothing more is recorded.
+    // The last row: nothing follows it, so nothing more is recorded.
     expect(await player.next(), isFalse);
     expect(queue.history.length, 2);
+  });
+
+  // The same song played again is one entry, moved to the front: a history of presses would
+  // push everything else out and say less than a history of songs.
+  test('playing a song again moves it to the front instead of repeating it', () async {
+    final queue = PlaybackQueue();
+    queue.recordPlayed(const QueueEntry(position: 1, trackId: 8, title: 'a'));
+    queue.recordPlayed(const QueueEntry(position: 2, trackId: 4, title: 'b'));
+    expect(queue.history.map((entry) => entry.title), ['b', 'a']);
+
+    queue.recordPlayed(const QueueEntry(position: 1, trackId: 8, title: 'a'));
+    expect(queue.history.map((entry) => entry.title), ['a', 'b']);
+    expect(queue.history, hasLength(2));
+  });
+
+  // A device row has no id, so its path names it; a browser pick has no path either, and the
+  // library allows two picks with the same file name, so only the same song object counts.
+  test('the history tells device songs apart by path and by the song itself', () {
+    final queue = PlaybackQueue();
+    final a = LocalTrack(title: 'a.mp3', path: 'C:/musik/a.mp3');
+    final aAgain = LocalTrack(title: 'a.mp3', path: 'C:/musik/a.mp3');
+    final pick = LocalTrack(title: 'song.mp3');
+    final otherPick = LocalTrack(title: 'song.mp3');
+
+    queue.recordPlayed(QueueEntry.fromLocal(1, a));
+    queue.recordPlayed(QueueEntry.fromLocal(2, pick));
+    // Playing the file at the same path again moves it in front instead of duplicating it.
+    queue.recordPlayed(QueueEntry.fromLocal(1, aAgain));
+    expect(queue.history.map((entry) => entry.local?.path), [
+      'C:/musik/a.mp3',
+      null,
+    ]);
+    expect(queue.history, hasLength(2));
+
+    // A second pick of a different file that happens to have the same name is another song.
+    queue.recordPlayed(QueueEntry.fromLocal(2, otherPick));
+    expect(queue.history, hasLength(3));
+    expect(queue.history[0].local, same(otherPick));
+    // ... and the first pick is still the older entry, not replaced by its namesake.
+    expect(queue.history[2].local, same(pick));
   });
 
   // The same promise the server makes: positions stay 1..n with no gap.
@@ -742,7 +780,7 @@ void main() {
       },
     );
 
-    await tester.tap(find.byTooltip('Warteschlange leeren'));
+    await tester.tap(find.byTooltip('Eigene Songs entfernen'));
     await tester.pumpAndSettle();
 
     expect(adapter.lastOptions?.method, 'DELETE');
@@ -888,12 +926,12 @@ void main() {
     await openQueue(tester, queues: StubAdapter(200, <Object>[]));
 
     expect(find.text('Füge Songs zur Warteschlange hinzu'), findsOneWidget);
-    expect(find.textContaining('Such oben nach einem Lied'), findsOneWidget);
+    expect(find.text('Füge Songs zur Warteschlange hinzu'), findsOneWidget);
   });
 
-  // "Zuletzt gespielt" is what this device played, newest first. Nothing was played before the
-  // first row was opened, so a row only appears there once the player moved on from it.
-  testWidgets('the history tab shows the row the player moved on from', (
+  // "Zuletzt gespielt" is what this device played, newest first. The row that was opened is in
+  // it straight away, and the row that follows it goes in front.
+  testWidgets('the history tab shows the row the player opened', (
     tester,
   ) async {
     final audio = FakePlayer();
@@ -915,16 +953,22 @@ void main() {
 
     await tester.tap(row(tester, 'Technogal.mp3'));
     await tester.pumpAndSettle();
-    // The row this device is at was not played before, so it is not in the history yet.
-    expect(wiring.queue.history, isEmpty);
+    // The song that was opened is what was played, so it is in the history at once.
+    expect(wiring.queue.history.map((entry) => entry.title), ['Technogal.mp3']);
 
+    // The song ends and the next row starts, so it is the newer entry.
     audio.complete();
     await tester.pumpAndSettle();
     expect(wiring.queue.current?.trackId, 4);
+    expect(wiring.queue.history.map((entry) => entry.title), [
+      'lied.wav',
+      'Technogal.mp3',
+    ]);
 
     await tester.tap(find.byTooltip('Zuletzt gespielt'));
     await tester.pumpAndSettle();
     expect(find.text('Technogal.mp3'), findsOneWidget);
+    expect(find.text('lied.wav'), findsWidgets);
   });
 
   // A song from this device can be in the history while the queue the page shows is the server's,
@@ -1155,14 +1199,17 @@ void main() {
   // A panel that keeps its busy flag after an error leaves every button disabled for the rest of
   // its life. After a refused call it has to be usable again.
   testWidgets('the panel can act again after a refused call', (tester) async {
-    // Answers in the order the panel calls them: the read, then the first removal, then the second.
+    // Answers in the order the panel calls them: the read, the failed removal, the resync read
+    // and the second removal.
     final adapter = StubAdapter(204, {});
     adapter.queue.addAll([
       (200, queueAnswer),
       (404, {'error': 'no song at position 1 in this queue'}),
+      (200, queueAnswer),
+      (204, <String, Object>{}),
     ]);
 
-    await openQueue(tester, queues: adapter);
+    final wiring = await openQueue(tester, queues: adapter);
 
     await tester.tap(menu(tester, 'Technogal.mp3'));
     await tester.pumpAndSettle();
@@ -1170,21 +1217,95 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('no song at position 1 in this queue'), findsOneWidget);
+    // The refused delete put the row back, so the queue still points at the server's positions.
+    expect(wiring.queue.entries.map((entry) => entry.trackId), [8, 4, 7]);
 
-    // A second call goes out, which it could not if the flag were still set.
+    // A second call goes out, which it could not if the flag were still set, and it addresses
+    // the row's real slot (2), not the optimistic one (1) that would delete Technogal.mp3.
     await tester.tap(menu(tester, 'lied.wav'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Aus Warteschlange entfernen'));
     await tester.pumpAndSettle();
 
-    expect(adapter.requests.length, 3);
-
-    // The mirror takes the row out before anything is written, so after the refused call the panel
-    // is one row ahead of the server and this removal addresses the new slot. That is what the
-    // note says, and only the note: the panel does not claim the write worked.
-    expect(adapter.lastOptions?.uri.path, '/api/queue/1');
-    expect(find.text('Position 1 entfernt.'), findsOneWidget);
+    expect(adapter.requests.map((r) => '${r.method} ${r.uri.path}'), [
+      'GET /api/queue',
+      'DELETE /api/queue/1',
+      'GET /api/queue',
+      'DELETE /api/queue/2',
+    ]);
+    expect(adapter.lastOptions?.uri.path, '/api/queue/2');
+    expect(find.text('Position 2 entfernt.'), findsOneWidget);
   });
+
+  testWidgets('one manual mark on a duplicate song does not mark the other copy', (
+    tester,
+  ) async {
+    const twice = [
+      ...queueAnswer,
+      {'position': 4.0, 'track_id': 8.0, 'title': 'Technogal.mp3'},
+    ];
+    final adapter = StubAdapter(200, twice);
+
+    final wiring = await openQueue(
+      tester,
+      queues: adapter,
+      prep: (wiring) async {
+        wiring.queue.fill(const []);
+        wiring.queue.append(
+          const QueueEntry(position: 1, trackId: 8, title: 'Technogal.mp3'),
+        );
+        wiring.queue.append(
+          const QueueEntry(position: 2, trackId: 4, title: 'lied.wav'),
+        );
+        wiring.queue.append(
+          const QueueEntry(position: 3, trackId: 7, title: 'solo.mp3'),
+        );
+        wiring.queue.append(
+          const QueueEntry(
+            position: 4,
+            trackId: 8,
+            title: 'Technogal.mp3',
+            manual: true,
+          ),
+        );
+      },
+    );
+
+    expect(wiring.queue.entries.map((entry) => entry.manual), [
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  testWidgets(
+    'a local history row added to a server queue sits at the mirror end, not device position',
+    (tester) async {
+      final audio = FakePlayer();
+      addTearDown(audio.dispose);
+      final local = LocalLibrary()
+        ..add(name: 'a.mp3', bytes: Uint8List.fromList([0x49, 0x44, 0x33]));
+      final wiring = await openQueue(
+        tester,
+        queues: StubAdapter(200, queueAnswer),
+        audio: audio,
+        localLibrary: local,
+        prep: (wiring) async {
+          await wiring.player.playLocal(local.tracks.first);
+        },
+      );
+
+      await tester.tap(find.byTooltip('Zuletzt gespielt'));
+      await tester.pumpAndSettle();
+      await tester.tap(row(tester, 'a.mp3'));
+      await tester.pumpAndSettle();
+
+      expect(wiring.queue.entries.last.local?.title, 'a.mp3');
+      expect(wiring.queue.entries.last.position, wiring.queue.entries.length);
+      expect(wiring.queue.index, wiring.queue.entries.length - 1);
+    },
+  );
 
   // Closing takes the panel out of the frame it was drawn in; the audio runs on, because opening
   // the queue never touched it.
@@ -1286,7 +1407,7 @@ void main() {
         localLibrary: local,
       );
 
-      await tester.tap(find.byTooltip('Warteschlange leeren'));
+      await tester.tap(find.byTooltip('Eigene Songs entfernen'));
       await tester.pumpAndSettle();
 
       expect(row(tester, 'c.mp3'), findsNothing);
@@ -1513,6 +1634,86 @@ void main() {
       expect(find.byType(QueuePanel), findsNothing);
     },
   );
+
+  // A short wide window leaves no room for the big now-playing card above a queue that still
+  // has to show its own tabs. The header steps aside instead of squeezing the panel to zero.
+  testWidgets('the wide queue fits a short window', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1600, 520)
+      ..devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final wiring = Wiring(
+      loggedIn(),
+      queueAdapter: StubAdapter(200, queueAnswer),
+      playlistAdapter: StubAdapter(200, <Object>[]),
+    );
+    addTearDown(wiring.dispose);
+    wiring.queue.fill(mirror(queueAnswer));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          selected: '/home',
+          player: wiring.player,
+          queues: wiring.queues,
+          playlists: wiring.playlists,
+          library: wiring.library,
+          session: wiring.session,
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Space is the player shortcut, even before a page has taken focus.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(wiring.player.playing, isTrue);
+
+    await tester.tap(find.byTooltip('Warteschlange'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QueuePanel), findsOneWidget);
+
+    // Escape closes the overlay from the same focus level.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(QueuePanel), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('space in a text field does not start the player', (
+    tester,
+  ) async {
+    final wiring = Wiring(
+      loggedIn(),
+      queueAdapter: StubAdapter(200, queueAnswer),
+    );
+    addTearDown(wiring.dispose);
+    wiring.queue.fill(mirror(queueAnswer));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          selected: '/home',
+          player: wiring.player,
+          queues: wiring.queues,
+          playlists: wiring.playlists,
+          library: wiring.library,
+          session: wiring.session,
+          child: const Material(child: TextField(autofocus: true)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(wiring.player.playing, isFalse);
+  });
 
   // The artist belongs to the song, so a row that moves or becomes a hand-added row keeps it.
   test('a queue row keeps its artist when it moves or is marked manual', () {

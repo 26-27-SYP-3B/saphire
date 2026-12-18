@@ -16,6 +16,12 @@ pub static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
     bcrypt::hash("timing equalizer", register::BCRYPT_COST).expect("the dummy hash")
 });
 
+/// The comparison both branches use, so an unknown user and a wrong password cannot be told
+/// apart by how long the answer takes — the same helper, the same cost.
+async fn password_matches(password: String, hash: String) -> bool {
+    register::verify_password(password, hash).await
+}
+
 pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
@@ -39,7 +45,7 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
         Ok(found) => found,
         Err(Failure::NoRows) => {
             // A comparison that costs the same as a real one, so this branch is not faster.
-            let _ = bcrypt::verify(&body.password, &DUMMY_HASH);
+            let _ = password_matches(body.password, DUMMY_HASH.clone()).await;
             return respond::error(StatusCode::UNAUTHORIZED, "username or password is wrong");
         }
         Err(err) => return respond::answer(&err, "could not load user"),
@@ -47,7 +53,7 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
 
     // The comparison is constant time for a given hash length, which is what a timing-safe
     // password check needs.
-    if !bcrypt::verify(&body.password, &found.password_hash).unwrap_or(false) {
+    if !password_matches(body.password, found.password_hash).await {
         return respond::error(StatusCode::UNAUTHORIZED, "username or password is wrong");
     }
 
@@ -72,14 +78,18 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     let stream_row = session::StreamSession {
         token_hash: session::hash_token(&stream_token),
         user_id: found.id,
+        session_hash: row.token_hash.clone(),
         expires_at: now + session::SESSION_TTL_SECONDS,
     };
 
     // Only the hashes are stored; this answer is the one time the client sees the tokens.
     let saved = db::call(&state.db, move |conn| {
         let tx = conn.transaction().map_err(db::failure)?;
-        // A login that never plays a song would otherwise leave a stream row forever once it
-        // expired; dropping the expired ones here keeps the table to the active tokens.
+        // A login that never returns, or a stream row whose session is gone, would otherwise
+        // leave rows forever once expired; dropping expired rows here keeps both tables to
+        // the active tokens.
+        tx.execute("DELETE FROM session WHERE expires_at <= ?1", (now,))
+            .map_err(db::failure)?;
         tx.execute("DELETE FROM stream_session WHERE expires_at <= ?1", (now,))
             .map_err(db::failure)?;
         session::insert(&tx, &row)?;

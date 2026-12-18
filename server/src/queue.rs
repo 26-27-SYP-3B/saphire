@@ -1,4 +1,4 @@
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{delete, post};
@@ -64,6 +64,10 @@ pub fn ensure_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
             track_id INTEGER NOT NULL REFERENCES track(id),
             added_at INTEGER NOT NULL
         )",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS queue_entry_user_position ON queue_entry(user_id, position)",
         (),
     )?;
     Ok(())
@@ -371,7 +375,7 @@ async fn handle_append(State(state): State<AppState>, req: Request) -> Response 
     }
 }
 
-async fn handle_remove(State(state): State<AppState>, position: Path<String>, req: Request) -> Response {
+async fn handle_remove(State(state): State<AppState>, position: crate::pathvalue::PathText, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
         return respond::rate_limited("too many requests from this address, try again later", retry);
