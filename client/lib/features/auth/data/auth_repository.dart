@@ -10,13 +10,17 @@ import '../domain/user.dart';
 /// Raised when an auth call fails: the message from the server, or our own
 /// explanation when the server was not reachable.
 class AuthException implements Exception {
-  AuthException(this.message, {this.offline = false});
+  AuthException(this.message, {this.offline = false, this.statusCode});
 
   final String message;
 
   /// True when the server could not be reached at all. Only this is "offline":
   /// a server that answers with an error is reachable, it just says no.
   final bool offline;
+
+  /// The HTTP status when the server answered, so a caller can tell a lost session (401)
+  /// from a busy server (429) or a server error.
+  final int? statusCode;
 
   @override
   String toString() => message;
@@ -34,6 +38,7 @@ class AuthRepository {
   AuthException _error(DioException failure) => AuthException(
     serverErrorMessage(failure),
     offline: failure.type == DioExceptionType.connectionError,
+    statusCode: failure.response?.statusCode,
   );
 
   /// POST /api/register, which creates the user and returns it including its id.

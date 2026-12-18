@@ -150,12 +150,32 @@ class _QueuePanelState extends State<QueuePanel> {
       // the audio say the same thing.
       final current = widget.queue.current;
 
-      // A queue answer names no source, so the only thing a refresh can keep is what this panel
-      // already knew. Rows it did not see before cannot be told apart.
-      final known = {
+      // A queue answer names no source and no owner. Keep the manual marks by the exact
+      // slot when the list did not move, and by the next unmatched copy of the same song
+      // only when another device changed positions; one track id must never mark every
+      // copy of a song.
+      final manualBefore = [
         for (final entry in widget.queue.entries)
-          if (entry.manual) entry.trackId,
-      };
+          if (entry.manual) (position: entry.position, trackId: entry.trackId),
+      ];
+      final claimed = <int>{};
+      for (final old in manualBefore) {
+        var at = entries.indexWhere((entry) => (
+          entry.trackId == old.trackId &&
+          entry.position == old.position &&
+          !claimed.contains(entry.position)
+        ));
+        if (at < 0) {
+          at = entries.indexWhere((entry) => (
+            entry.trackId == old.trackId &&
+            !claimed.contains(entry.position)
+          ));
+        }
+        if (at >= 0) {
+          claimed.add(entries[at].position);
+          entries[at] = entries[at].asManual();
+        }
+      }
 
       // The same song can be in the queue twice. The slot this device is at is the one with
       // the same number when the list did not change; otherwise the first copy is the
@@ -168,16 +188,6 @@ class _QueuePanelState extends State<QueuePanel> {
             keep = i;
             break;
           }
-        }
-        if (known.contains(entries[i].trackId)) {
-          entries[i] = entries[i].asManual();
-        }
-      }
-      // The manual marks must be applied to the rows after the search, not only up to the
-      // matched slot.
-      for (var i = 0; i < entries.length; i++) {
-        if (known.contains(entries[i].trackId)) {
-          entries[i] = entries[i].asManual();
         }
       }
 
@@ -321,11 +331,13 @@ class _QueuePanelState extends State<QueuePanel> {
       // A song on this device has no id the server could know, so its row can only be in the
       // queue stored here — even when the queue shown on the page is the server's.
       _local.addToQueue(track);
-      final row = QueueEntry.fromLocal(
-        _local.queue.length,
-        track,
-        manual: true,
-      );
+      // The mirror numbers its own rows; the device queue has a separate numbering, so a
+      // local row added to a server mirror ends up after the server's rows, not at the
+      // device queue's length.
+      final position = widget.localMode
+          ? _local.queue.length
+          : widget.queue.length + 1;
+      final row = QueueEntry.fromLocal(position, track, manual: true);
       widget.queue.append(row);
       return row;
     }
@@ -432,6 +444,9 @@ class _QueuePanelState extends State<QueuePanel> {
 
     final row = found;
     final wasPlaying = identical(row, widget.queue.current);
+    final beforeEntries = widget.queue.entries;
+    final beforeIndex = widget.queue.index;
+    final beforeFilledFrom = widget.queue.filledFrom;
     widget.queue.removeAt(row.position);
 
     // A row that is a file on this device has no slot on the server. Deleting its mirror
@@ -495,6 +510,13 @@ class _QueuePanelState extends State<QueuePanel> {
         setState(() => _busy = false);
       }
     } on QueueException catch (error) {
+      if (!mounted) return;
+      // The optimistic mirror removal could not be written, so put the rows back and
+      // re-read the server list before accepting the next action. Without this, every later
+      // delete would address one slot too low and could remove a different song.
+      widget.queue.fill(beforeEntries, fromName: beforeFilledFrom);
+      widget.queue.index = beforeIndex;
+      await _read();
       if (!mounted) return;
       _report(error.message, error.statusCode);
       setState(() => _busy = false);

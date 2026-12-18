@@ -34,6 +34,10 @@ pub fn ensure_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS session_expires_at ON session(expires_at)",
+        (),
+    )?;
     Ok(())
 }
 
@@ -45,25 +49,57 @@ pub fn ensure_stream_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> 
         "CREATE TABLE IF NOT EXISTS stream_session (
             token_hash TEXT PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES user(id),
+            session_hash TEXT NOT NULL DEFAULT '',
             expires_at INTEGER NOT NULL
         )",
+        (),
+    )?;
+    ensure_stream_session_column(conn)?;
+    // Rows created before the session link existed cannot be revoked by a logout, so they
+    // are dropped instead of staying valid until their TTL runs out.
+    conn.execute("DELETE FROM stream_session WHERE session_hash = ''", ())?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS stream_session_expires_at ON stream_session(expires_at)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS stream_session_session_hash ON stream_session(session_hash)",
         (),
     )?;
     Ok(())
 }
 
-/// A row of `stream_session`: the hash of a stream token and when it stops working.
+/// Adds the session link to a stream table created before logout revoked stream tokens.
+fn ensure_stream_session_column(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare("PRAGMA table_info(stream_session)")?;
+    let names = statement.query_map((), |row| row.get::<_, String>(1))?;
+    let mut have = Vec::new();
+    for name in names {
+        have.push(name?);
+    }
+    if !have.iter().any(|name| name == "session_hash") {
+        conn.execute(
+            "ALTER TABLE stream_session ADD COLUMN session_hash TEXT NOT NULL DEFAULT ''",
+            (),
+        )?;
+    }
+    Ok(())
+}
+
+/// A row of `stream_session`: the hash of a stream token, the session login it belongs to and
+/// when it stops working.
 #[derive(Debug, PartialEq)]
 pub struct StreamSession {
     pub token_hash: String,
     pub user_id: i64,
+    pub session_hash: String,
     pub expires_at: i64,
 }
 
 pub fn insert_stream(conn: &rusqlite::Connection, row: &StreamSession) -> Result<(), Failure> {
     conn.execute(
-        "INSERT INTO stream_session (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
-        (&row.token_hash, row.user_id, row.expires_at),
+        "INSERT INTO stream_session (token_hash, user_id, session_hash, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        (&row.token_hash, row.user_id, &row.session_hash, row.expires_at),
     )
     .map_err(db::failure)?;
     Ok(())
@@ -74,20 +110,26 @@ pub fn insert_stream(conn: &rusqlite::Connection, row: &StreamSession) -> Result
 pub fn find_stream(conn: &rusqlite::Connection, token: &str) -> Result<(), Failure> {
     let row = conn
         .query_row(
-            "SELECT token_hash, expires_at FROM stream_session WHERE token_hash = ?1",
+            "SELECT token_hash, session_hash, expires_at FROM stream_session WHERE token_hash = ?1",
             (hash_token(token),),
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
         )
         .map_err(db::failure);
 
-    let (token_hash, expires_at) = match row {
+    let (token_hash, session_hash, expires_at) = match row {
         Ok(row) => row,
         Err(Failure::NoRows) => return Err(Failure::SessionNotFound),
         Err(Failure::Db(_)) => return Err(Failure::SessionDb),
         Err(err) => return Err(err),
     };
 
-    if clock::unix_now() >= expires_at {
+    if session_hash.is_empty() || clock::unix_now() >= expires_at {
         conn.execute("DELETE FROM stream_session WHERE token_hash = ?1", (&token_hash,))
             .map_err(db::failure)?;
         return Err(Failure::SessionNotFound);
@@ -133,38 +175,44 @@ pub fn insert(conn: &rusqlite::Connection, row: &Session) -> Result<(), Failure>
 }
 
 /// Looks a raw token up by its hash and drops the row when it is expired, so an expired
-/// session never answers. A failure of the lookup itself is named as the session lookup,
-/// because that is the message every protected endpoint gives for it.
-pub fn find(conn: &rusqlite::Connection, token: &str) -> Result<Session, Failure> {
+/// session never answers. The session and its user are read in one query, under the one
+/// connection, so an authenticated request does not take the database lock twice.
+pub fn find_user(conn: &rusqlite::Connection, token: &str) -> Result<user::User, Failure> {
+    let token_hash = hash_token(token);
     let row = conn
         .query_row(
-            "SELECT token_hash, user_id, created_at, expires_at FROM session WHERE token_hash = ?1",
-            (hash_token(token),),
+            "SELECT u.id, u.username, u.password_hash, s.expires_at
+             FROM session s JOIN user u ON u.id = s.user_id
+             WHERE s.token_hash = ?1",
+            (&token_hash,),
             |row| {
-                Ok(Session {
-                    token_hash: row.get(0)?,
-                    user_id: row.get(1)?,
-                    created_at: row.get(2)?,
-                    expires_at: row.get(3)?,
-                })
+                Ok((
+                    user::User {
+                        id: row.get(0)?,
+                        username: row.get(1)?,
+                        password_hash: row.get(2)?,
+                    },
+                    row.get::<_, i64>(3)?,
+                ))
             },
         )
-        .map_err(db::failure);
+        .map_err(|error| match db::failure(error) {
+            Failure::NoRows => Failure::SessionNotFound,
+            Failure::Db(_) => Failure::SessionDb,
+            other => other,
+        })?;
 
-    let row = match row {
-        Ok(row) => row,
-        Err(Failure::NoRows) => return Err(Failure::SessionNotFound),
-        Err(Failure::Db(_)) => return Err(Failure::SessionDb),
-        Err(err) => return Err(err),
-    };
-
-    if clock::unix_now() >= row.expires_at {
-        conn.execute("DELETE FROM session WHERE token_hash = ?1", (&row.token_hash,))
-            .map_err(db::failure)?;
+    let (found, expires_at) = row;
+    if clock::unix_now() >= expires_at {
+        conn.execute("DELETE FROM session WHERE token_hash = ?1", (&token_hash,))
+            .map_err(|error| match db::failure(error) {
+                Failure::Db(_) => Failure::SessionDb,
+                other => other,
+            })?;
         return Err(Failure::SessionNotFound);
     }
 
-    Ok(row)
+    Ok(found)
 }
 
 /// The raw token of `Authorization: Bearer <token>`, copied out as its own String.
@@ -194,23 +242,7 @@ pub fn bearer(req: &Request) -> Option<String> {
 /// playlist.
 pub async fn authenticate(database: &db::Db, token: &str) -> Result<user::User, Failure> {
     let token = token.to_string();
-    let user_id = db::call(database, move |conn| match find(conn, &token) {
-        Ok(row) => Ok(row.user_id),
-        Err(err) => Err(err),
-    })
-    .await?;
-
-    db::call(database, move |conn| match user::get_by_id(conn, user_id) {
-        Ok(found) => Ok(found),
-        // A valid token whose user is gone means the same thing to the caller as an expired
-        // session, so it answers the same way.
-        Err(Failure::NoRows) => Err(Failure::SessionNotFound),
-        // The wording for a failed user lookup belongs to the session check, not to the
-        // endpoint that called it.
-        Err(Failure::Db(_)) => Err(Failure::UserDb),
-        Err(err) => Err(err),
-    })
-    .await
+    db::call(database, move |conn| find_user(conn, &token)).await
 }
 
 /// The authenticated caller, or the answer this request gets when it is not one. Every
@@ -251,9 +283,9 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
 /// client would stay usable for its whole 24 h, because nothing on the server could take it
 /// back: the client dropping it is not a revocation.
 ///
-/// The stream token is a separate secret with the same lifetime, and the session row does not
-/// name it. It is dropped by the client along with the session; a URL that already leaked keeps
-/// working until the row expires, which is the cost of keeping the two secrets apart.
+/// The stream token is a separate secret with the same lifetime and the same login: its row
+/// names the session token hash, so logout deletes both and an audio URL that already leaked
+/// stops working too.
 pub async fn handle_logout(State(state): State<AppState>, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
@@ -272,10 +304,14 @@ pub async fn handle_logout(State(state): State<AppState>, req: Request) -> Respo
 
     let hash = hash_token(&token);
     let ended = db::call(&state.db, move |conn| {
-        // The session is the only thing that has to go: the stream rows are dropped by the
-        // client that owns them, and another device's media is not this device's logout.
-        conn.execute("DELETE FROM session WHERE token_hash = ?1", (&hash,))
+        let tx = conn.transaction().map_err(db::failure)?;
+        // The session and the stream token minted by the same login go together, so a URL
+        // that already leaked cannot keep playing after logout.
+        tx.execute("DELETE FROM stream_session WHERE session_hash = ?1", (&hash,))
             .map_err(db::failure)?;
+        tx.execute("DELETE FROM session WHERE token_hash = ?1", (&hash,))
+            .map_err(db::failure)?;
+        tx.commit().map_err(db::failure)?;
         Ok(())
     })
     .await;

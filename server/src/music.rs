@@ -495,6 +495,16 @@ fn refused(status: StatusCode, message: &str) -> Refusal {
     Refusal(status, message.to_string())
 }
 
+/// The uploader's used bytes and the whole library's used bytes.
+fn usage(conn: &rusqlite::Connection, user_id: i64) -> Result<(i64, i64), Failure> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN size END), 0), COALESCE(SUM(size), 0) FROM track",
+        (user_id,),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .map_err(db::failure)
+}
+
 /// Reads the multipart body and writes the file field to the library folder entry by entry.
 /// The limit is checked on every chunk, so a body that is too large is stopped while it arrives
 /// instead of after it is in memory. A refusal removes the half-written file.
@@ -645,17 +655,38 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         }
     };
 
-    // A client that says up front how much it is sending is refused before it sends it. The
-    // body would otherwise stop at the limit mid-stream, and the client sees a broken connection
-    // instead of this answer.
-    if let Some(length) = req
+    let content_length = req
         .headers()
         .get("content-length")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+
+    // A client that says up front how much it is sending is refused before it sends it. The
+    // body would otherwise stop at the limit mid-stream, and the client sees a broken connection
+    // instead of this answer.
+    if let Some(length) = content_length
         && length > MAX_UPLOAD_BYTES as u64 + UPLOAD_FRAMING_SLACK
     {
         return respond::error(StatusCode::PAYLOAD_TOO_LARGE, "upload is larger than 100 MiB");
+    }
+
+    // Check the quotas before the body arrives too: an account that is already full must not
+    // make the server write and decode 100 MiB just to refuse it afterwards. The final check
+    // inside the insert transaction still decides races.
+    let uploader_id = uploader.id;
+    let (used, total) = match db::call(&state.db, move |conn| usage(conn, uploader_id)).await {
+        Ok(usage) => usage,
+        Err(err) => return respond::answer(&err, "could not save the upload"),
+    };
+    let declared_file = content_length
+        .map(|length| length.saturating_sub(UPLOAD_FRAMING_SLACK) as i64);
+    let account_left = (MAX_LIBRARY_BYTES - used).max(0);
+    let server_left = (MAX_LIBRARY_TOTAL_BYTES - total).max(0);
+    if used >= MAX_LIBRARY_BYTES || declared_file.is_some_and(|size| size > account_left) {
+        return respond::answer(&Failure::QuotaAccount, "could not save the upload");
+    }
+    if total >= MAX_LIBRARY_TOTAL_BYTES || declared_file.is_some_and(|size| size > server_left) {
+        return respond::answer(&Failure::QuotaServer, "could not save the upload");
     }
 
     // One upload at a time: a song is read while it arrives, and the decode afterwards needs
@@ -779,13 +810,7 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
         // One transaction: reading the sizes and inserting the row cannot be split by another
         // upload, so the caps hold even without the one-upload-at-a-time slot in front of them.
         let tx = conn.transaction().map_err(db::failure)?;
-        let (used, total): (i64, i64) = tx
-            .query_row(
-                "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN size END), 0), COALESCE(SUM(size), 0) FROM track",
-                (track.user_id,),
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(db::failure)?;
+        let (used, total) = usage(&tx, track.user_id)?;
         if used + track.size > MAX_LIBRARY_BYTES {
             return Err(Failure::QuotaAccount);
         }

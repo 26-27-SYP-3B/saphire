@@ -87,6 +87,14 @@ pub fn ensure_tables(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS playlist_user_id ON playlist(user_id)",
+        (),
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS playlist_song_playlist_position ON playlist_song(playlist_id, position)",
+        (),
+    )?;
     Ok(())
 }
 

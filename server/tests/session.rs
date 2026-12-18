@@ -56,6 +56,44 @@ async fn a_logout_without_a_token_is_refused() {
     );
 }
 
+// A logout revokes both secrets minted by that login: the session token and the stream token
+// that sits in a browser audio URL. Another login's stream token keeps working.
+#[tokio::test]
+async fn a_logout_also_ends_the_stream_token_of_that_login() {
+    let test = common::setup().await;
+    let reply = common::post(&test, "/api/register", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::CREATED, "register -> {} ({})", reply.status, reply.body);
+    let reply = common::post(&test, "/api/login", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::OK, "first login -> {} ({})", reply.status, reply.body);
+    let first = common::json(&reply.body);
+    let session_token = first["token"].as_str().expect("a session token").to_string();
+    let stream_token = first["stream_token"].as_str().expect("a stream token").to_string();
+
+    let reply = common::post(&test, "/api/login", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::OK, "second login -> {} ({})", reply.status, reply.body);
+    let second = common::json(&reply.body);
+    let other_session = second["token"].as_str().expect("a session token").to_string();
+    let other_stream = second["stream_token"].as_str().expect("a stream token").to_string();
+
+    let reply = common::upload(&test, &session_token, "file", "song.wav", &common::tiny_wav()).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "upload -> {} ({})", reply.status, reply.body);
+    let id = common::json(&reply.body)["id"].as_i64().expect("a song id");
+
+    let reply = common::get(&test, &format!("/api/music/{id}?token={stream_token}"), "").await;
+    assert_eq!(reply.status, StatusCode::OK, "stream before logout -> {}", reply.status);
+
+    let reply = common::post(&test, "/api/logout", "", &session_token).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "logout -> {} ({})", reply.status, reply.body);
+
+    let reply = common::get(&test, &format!("/api/music/{id}?token={stream_token}"), "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "stream after logout -> {}", reply.status);
+
+    let reply = common::get(&test, &format!("/api/music/{id}?token={other_stream}"), "").await;
+    assert_eq!(reply.status, StatusCode::OK, "another login's stream token was ended -> {}", reply.status);
+    let reply = common::get(&test, "/api/session", &other_session).await;
+    assert_eq!(reply.status, StatusCode::OK, "another login's session was ended -> {}", reply.status);
+}
+
 // The logout removes the row, not the user or anything else the account owns.
 #[tokio::test]
 async fn a_logout_leaves_the_account_and_its_data_alone() {

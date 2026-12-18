@@ -26,7 +26,6 @@ pub enum Failure {
     /// The token is unknown, expired, or its user is gone.
     SessionNotFound,
     SessionDb,
-    UserDb,
     PlaylistNotYours,
     SongNotInLibrary,
     /// Names the slot it is about, so the answer says which position was empty and in what
@@ -53,7 +52,6 @@ impl fmt::Display for Failure {
             Failure::MissingAuthHeader => write!(f, "authorization header with a Bearer token is missing"),
             Failure::SessionNotFound => write!(f, "session is not valid or expired"),
             Failure::SessionDb => write!(f, "could not load session"),
-            Failure::UserDb => write!(f, "could not load user"),
             Failure::PlaylistNotYours => write!(f, "playlist is not in your playlists"),
             Failure::SongNotInLibrary => write!(f, "song is not in the library"),
             Failure::PositionNotThere { container, position } => {
@@ -165,7 +163,7 @@ pub fn redirect(status: StatusCode, location: &str) -> Response<Body> {
 pub fn answer(err: &Failure, db_message: &str) -> Response<Body> {
     let status = match err {
         Failure::MissingAuthHeader | Failure::SessionNotFound => StatusCode::UNAUTHORIZED,
-        Failure::SessionDb | Failure::UserDb | Failure::NoRows | Failure::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        Failure::SessionDb | Failure::NoRows | Failure::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
         Failure::Unique => StatusCode::CONFLICT,
         Failure::PlaylistNotYours | Failure::SongNotInLibrary | Failure::PositionNotThere { .. } => StatusCode::NOT_FOUND,
         Failure::PlaylistFull | Failure::QueueFull | Failure::QueueSource => StatusCode::BAD_REQUEST,

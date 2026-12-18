@@ -9,7 +9,9 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('saphire-folder');
     addTearDown(() => dir.deleteSync(recursive: true));
 
-    File('${dir.path}${Platform.pathSeparator}a.mp3').writeAsBytesSync([0xFF, 0xFB, 0x00]);
+    File('${dir.path}${Platform.pathSeparator}a.mp3').writeAsBytesSync([
+      0xFF, 0xFB, 0x00, ...List.filled(600, 0),
+    ]);
     // A folder of songs is not a folder of MP3s only: every audio format counts.
     File('${dir.path}${Platform.pathSeparator}b.m4a').writeAsBytesSync([0x00, 0x00, 0x00, 0x20]);
     File('${dir.path}${Platform.pathSeparator}notes.txt').writeAsStringSync('kein Lied');
@@ -22,8 +24,9 @@ void main() {
     // Only the songs, sub-folders included, in a fixed order; the text file is not one.
     expect(songs.map((song) => song.name), ['a.mp3', 'b.m4a', 'c.MP3']);
     expect(songs.first.path, endsWith('a.mp3'));
-    // The format check only needs the start of the file.
-    expect(songs.first.bytes, [0xFF, 0xFB, 0x00]);
+    // The format check only needs the start of the file, enough for the 512-byte scan.
+    expect(songs.first.bytes, hasLength(512));
+    expect(songs.first.bytes!.sublist(0, 3), [0xFF, 0xFB, 0x00]);
   });
 
   // A phone gives the app no access to most folders. That is not "this folder has no songs", so

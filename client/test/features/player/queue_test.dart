@@ -1199,14 +1199,17 @@ void main() {
   // A panel that keeps its busy flag after an error leaves every button disabled for the rest of
   // its life. After a refused call it has to be usable again.
   testWidgets('the panel can act again after a refused call', (tester) async {
-    // Answers in the order the panel calls them: the read, then the first removal, then the second.
+    // Answers in the order the panel calls them: the read, the failed removal, the resync read
+    // and the second removal.
     final adapter = StubAdapter(204, {});
     adapter.queue.addAll([
       (200, queueAnswer),
       (404, {'error': 'no song at position 1 in this queue'}),
+      (200, queueAnswer),
+      (204, <String, Object>{}),
     ]);
 
-    await openQueue(tester, queues: adapter);
+    final wiring = await openQueue(tester, queues: adapter);
 
     await tester.tap(menu(tester, 'Technogal.mp3'));
     await tester.pumpAndSettle();
@@ -1214,21 +1217,95 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('no song at position 1 in this queue'), findsOneWidget);
+    // The refused delete put the row back, so the queue still points at the server's positions.
+    expect(wiring.queue.entries.map((entry) => entry.trackId), [8, 4, 7]);
 
-    // A second call goes out, which it could not if the flag were still set.
+    // A second call goes out, which it could not if the flag were still set, and it addresses
+    // the row's real slot (2), not the optimistic one (1) that would delete Technogal.mp3.
     await tester.tap(menu(tester, 'lied.wav'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Aus Warteschlange entfernen'));
     await tester.pumpAndSettle();
 
-    expect(adapter.requests.length, 3);
-
-    // The mirror takes the row out before anything is written, so after the refused call the panel
-    // is one row ahead of the server and this removal addresses the new slot. That is what the
-    // note says, and only the note: the panel does not claim the write worked.
-    expect(adapter.lastOptions?.uri.path, '/api/queue/1');
-    expect(find.text('Position 1 entfernt.'), findsOneWidget);
+    expect(adapter.requests.map((r) => '${r.method} ${r.uri.path}'), [
+      'GET /api/queue',
+      'DELETE /api/queue/1',
+      'GET /api/queue',
+      'DELETE /api/queue/2',
+    ]);
+    expect(adapter.lastOptions?.uri.path, '/api/queue/2');
+    expect(find.text('Position 2 entfernt.'), findsOneWidget);
   });
+
+  testWidgets('one manual mark on a duplicate song does not mark the other copy', (
+    tester,
+  ) async {
+    const twice = [
+      ...queueAnswer,
+      {'position': 4.0, 'track_id': 8.0, 'title': 'Technogal.mp3'},
+    ];
+    final adapter = StubAdapter(200, twice);
+
+    final wiring = await openQueue(
+      tester,
+      queues: adapter,
+      prep: (wiring) async {
+        wiring.queue.fill(const []);
+        wiring.queue.append(
+          const QueueEntry(position: 1, trackId: 8, title: 'Technogal.mp3'),
+        );
+        wiring.queue.append(
+          const QueueEntry(position: 2, trackId: 4, title: 'lied.wav'),
+        );
+        wiring.queue.append(
+          const QueueEntry(position: 3, trackId: 7, title: 'solo.mp3'),
+        );
+        wiring.queue.append(
+          const QueueEntry(
+            position: 4,
+            trackId: 8,
+            title: 'Technogal.mp3',
+            manual: true,
+          ),
+        );
+      },
+    );
+
+    expect(wiring.queue.entries.map((entry) => entry.manual), [
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  testWidgets(
+    'a local history row added to a server queue sits at the mirror end, not device position',
+    (tester) async {
+      final audio = FakePlayer();
+      addTearDown(audio.dispose);
+      final local = LocalLibrary()
+        ..add(name: 'a.mp3', bytes: Uint8List.fromList([0x49, 0x44, 0x33]));
+      final wiring = await openQueue(
+        tester,
+        queues: StubAdapter(200, queueAnswer),
+        audio: audio,
+        localLibrary: local,
+        prep: (wiring) async {
+          await wiring.player.playLocal(local.tracks.first);
+        },
+      );
+
+      await tester.tap(find.byTooltip('Zuletzt gespielt'));
+      await tester.pumpAndSettle();
+      await tester.tap(row(tester, 'a.mp3'));
+      await tester.pumpAndSettle();
+
+      expect(wiring.queue.entries.last.local?.title, 'a.mp3');
+      expect(wiring.queue.entries.last.position, wiring.queue.entries.length);
+      expect(wiring.queue.index, wiring.queue.entries.length - 1);
+    },
+  );
 
   // Closing takes the panel out of the frame it was drawn in; the audio runs on, because opening
   // the queue never touched it.

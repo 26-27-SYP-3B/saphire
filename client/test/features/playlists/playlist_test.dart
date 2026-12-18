@@ -535,6 +535,33 @@ void main() {
     expect(find.descendant(of: find.byType(QueuePanel), matching: find.text('song.mp3')), findsWidgets);
   });
 
+  // Two files with the same title are still two different songs; taking the second row out of
+  // a playlist must use that row's file, not the first one with the same title.
+  testWidgets('queueing the second local song with the same title keeps its file', (
+    tester,
+  ) async {
+    final local = LocalLibrary();
+    local.add(name: 'song.mp3', bytes: Uint8List.fromList([0x49, 0x44, 0x33]));
+    local.add(
+      name: 'song.mp3',
+      bytes: Uint8List.fromList([0x49, 0x44, 0x33, 4]),
+    );
+    final playlist = local.createPlaylist('Favoriten')!;
+    local.addToPlaylist(playlist, local.tracks[0]);
+    local.addToPlaylist(playlist, local.tracks[1]);
+    await openLocalPlaylists(tester, local);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Favoriten').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Aktionen für song.mp3').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Zur Warteschlange hinzufügen'));
+    await tester.pumpAndSettle();
+
+    expect(local.queue, hasLength(1));
+    expect(identical(local.queue.single, playlist.songs[1]), isTrue);
+  });
+
   test('a cover is kept under the key it was saved with', () {
     final covers = CoverStore()..save('server:1', Uint8List.fromList([1, 2, 3]));
 

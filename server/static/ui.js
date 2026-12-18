@@ -241,11 +241,6 @@ export function promptDialog({
 
 /* ---------- Small DOM helpers ---------- */
 
-export function setHTML(target, html) {
-  if (!target) return;
-  target.innerHTML = html;
-}
-
 export function setPressed(button, active) {
   if (!button) return;
   button.classList.toggle("active", active);

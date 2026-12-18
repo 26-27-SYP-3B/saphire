@@ -363,11 +363,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final files = picked;
     final answers = await _local.addAllAsync(files);
     if (!mounted) return;
+    final saveError = _local.takeWriteError();
     setState(() {
       for (var index = 0; index < files.length; index++) {
         final refused = answers[index];
         if (refused != null) _note = '${files[index].name}: $refused';
       }
+      if (saveError != null) _note = saveError;
     });
   }
 
@@ -424,6 +426,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       for (final track in visible)
         if (track.isLocal) track.toLocalTrack(),
     ];
+
+    // A server queue and the device queue are not one list, so Play all would silently drop
+    // one half. The buttons are disabled for this mix; this guard is for callers that still
+    // reach it.
+    if (!localOnly && serverTracks.isNotEmpty && localTracks.isNotEmpty) {
+      if (mounted) {
+        setState(
+          () => _note =
+              'Server- und lokale Songs lassen sich nicht zusammen abspielen. Wähle einen Filter oder die lokale Ansicht.',
+        );
+      }
+      return;
+    }
 
     if (localOnly || serverTracks.isEmpty) {
       if (localTracks.isEmpty) {
@@ -722,6 +737,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : total;
     final filtering = _filters.isNotEmpty;
     final searching = _search.text.trim().isNotEmpty;
+    final mixedLibrary =
+        !_settings.localMode &&
+        _view == LibraryView.songs &&
+        rows.any((track) => track.isLocal) &&
+        rows.any((track) => !track.isLocal);
+    final canPlayAll = rows.isNotEmpty && !mixedLibrary && !_busy;
     final filterCount = _filters.values.fold<int>(
       0,
       (sum, values) => sum + values.length,
@@ -819,33 +840,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                       if (songsView && !phone && !filtering && !searching) ...[
                         if (MediaQuery.sizeOf(context).width >= 1100)
-                          FilledButton.icon(
-                            onPressed: rows.isEmpty || _busy
-                                ? null
-                                : () => _playAll(),
-                            icon: const Icon(Icons.play_arrow, size: 18),
-                            label: const Text('Abspielen'),
+                          Tooltip(
+                            message: mixedLibrary
+                                ? 'Server- und lokale Songs nicht gemischt abspielbar'
+                                : 'Alle Songs abspielen',
+                            child: FilledButton.icon(
+                              onPressed: canPlayAll ? () => _playAll() : null,
+                              icon: const Icon(Icons.play_arrow, size: 18),
+                              label: const Text('Abspielen'),
+                            ),
                           )
                         else
-                          IconButton.filled(
-                            tooltip: 'Alle Songs abspielen',
-                            // A filled icon button sits on the accent fill, so its icon is the
-                            // on-accent ink; the theme's action ink would be terracotta on
-                            // terracotta. The widget's own style wins over the theme.
-                            style: IconButton.styleFrom(
-                              backgroundColor: t.accentButton,
-                              foregroundColor: t.onAccent,
+                          Tooltip(
+                            message: mixedLibrary
+                                ? 'Server- und lokale Songs nicht gemischt abspielbar'
+                                : 'Alle Songs abspielen',
+                            child: IconButton.filled(
+                              tooltip: 'Alle Songs abspielen',
+                              // A filled icon button sits on the accent fill, so its icon is the
+                              // on-accent ink; the theme's action ink is terracotta on
+                              // terracotta. The widget's own style wins over the theme.
+                              style: IconButton.styleFrom(
+                                backgroundColor: t.accentButton,
+                                foregroundColor: t.onAccent,
+                              ),
+                              onPressed: canPlayAll ? () => _playAll() : null,
+                              icon: const Icon(Icons.play_arrow),
                             ),
-                            onPressed: rows.isEmpty || _busy
-                                ? null
-                                : () => _playAll(),
-                            icon: const Icon(Icons.play_arrow),
                           ),
                         IconButton.filledTonal(
-                          tooltip: 'Zufällig abspielen',
-                          onPressed: rows.isEmpty || _busy
-                              ? null
-                              : () => _playAll(shuffle: true),
+                          tooltip: mixedLibrary
+                              ? 'Server- und lokale Songs nicht gemischt abspielbar'
+                              : 'Zufällig abspielen',
+                          onPressed: canPlayAll
+                              ? () => _playAll(shuffle: true)
+                              : null,
                           icon: const Icon(Icons.shuffle, size: 18),
                         ),
                         const SizedBox(width: 8),

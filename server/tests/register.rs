@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use saphire_server::{app, ratelimit};
+use saphire_server::{app, db, ratelimit, respond::Failure, user};
 
 #[tokio::test]
 async fn register_answers_by_the_documented_rules() {
@@ -278,6 +278,30 @@ fn the_proxy_list_keeps_only_addresses() {
         "10.1.2.3".parse::<std::net::IpAddr>().expect("an address"),
         "::ffff:10.9.9.9".parse::<std::net::IpAddr>().expect("an address"),
     ]);
+}
+
+#[tokio::test]
+async fn a_non_username_unique_collision_is_not_a_taken_username() {
+    let test = common::setup().await;
+    common::token(&test, "lukas", "valid-password").await;
+    let user_id = common::run(&test, |conn| user::get_by_username(conn, "lukas")).await.id;
+    let result = db::call(&test.db, move |conn| {
+        for _ in 0..2 {
+            conn.execute(
+                "INSERT INTO track (user_id, title, stored_name, size, content_type, uploaded_at)
+                 VALUES (?1, 't', 'same.wav', 1, 'audio/wav', 0)",
+                (user_id,),
+            )
+            .map_err(db::failure)?;
+        }
+        Ok(())
+    })
+    .await;
+
+    assert!(
+        matches!(result, Err(Failure::Db(_))),
+        "a stored-name collision must be a database failure, not a taken username: {result:?}",
+    );
 }
 
 #[tokio::test]

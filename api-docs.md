@@ -65,10 +65,10 @@ trailing content are rejected. Body is limited to 4 KiB.
 | Status | When | Example body |
 |---|---|---|
 | `201 Created` | User registered | `{"id": 1, "username": "lukas"}` |
-| `400 Bad Request` | Malformed JSON, unknown fields, oversized body, or a username/password that fails the rules | `{"error": "password must be at least 8 characters"}` |
+| `400 Bad Request` | Malformed JSON, unknown fields, oversized body, or a username/password that fails the rules | `{"error": "password must be at least 8 bytes"}` |
 | `409 Conflict` | Username already taken | `{"error": "username is not available"}` |
 | `429 Too Many Requests` | Rate limit reached (5 requests per IP, refilling 1 token every 12 s). Includes a `Retry-After` header with the seconds until the next token (never more than the 12 s refill window). | `{"error": "too many registrations from this address, try again later"}` |
-| `500 Internal Server Error` | Hashing or database failure | `{"error": "could not save user"}` |
+| `500 Internal Server Error` | Hashing or database failure | `{"error": "could not hash password"}` or `{"error": "could not save user"}` |
 
 **Success example**
 
@@ -136,7 +136,7 @@ Content-Type: application/json
 | `400 Bad Request` | Malformed JSON or fields that fail the input rules | same messages as `/api/register` |
 | `401 Unauthorized` | Username unknown **or** password wrong — always the same answer, so callers cannot enumerate users | `{"error": "username or password is wrong"}` |
 | `429 Too Many Requests` | Login rate limit reached. Includes a `Retry-After` header (seconds until the next token, at most the 12 s refill window). | `{"error": "too many logins from this address, try again later"}` |
-| `500 Internal Server Error` | Database failure | `{"error": "could not load user"}` |
+| `500 Internal Server Error` | Database failure | `{"error": "could not load user"}`, `{"error": "could not create session"}` or `{"error": "could not save session"}` |
 
 **Notes**
 
@@ -171,7 +171,7 @@ Authorization: Bearer <token>
 | `401 Unauthorized` | Missing `Authorization: Bearer` header | `{"error": "authorization header with a Bearer token is missing"}` |
 | `401 Unauthorized` | Unknown or expired token (the row is dropped), or the token's user no longer exists | `{"error": "session is not valid or expired"}` |
 | `429 Too Many Requests` | Session rate limit reached. Includes a `Retry-After` header (seconds until the next token, at most the 12 s refill window). | `{"error": "too many requests from this address, try again later"}` |
-| `500 Internal Server Error` | Database failure | `{"error": "could not load session"}` or `{"error": "could not load user"}` |
+| `500 Internal Server Error` | Database failure | `{"error": "could not load session"}` |
 
 **Database schema for sessions**
 
@@ -191,6 +191,7 @@ session:
 CREATE TABLE IF NOT EXISTS stream_session (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES user(id),
+    session_hash TEXT NOT NULL DEFAULT '',
     expires_at INTEGER NOT NULL
 )
 ```
@@ -218,10 +219,10 @@ No body. A session that is ended answers `204 No Content` with no body at all.
 | `429 Too Many Requests` | Session rate limit reached (the same bucket as `GET /api/session`) | `{"error": "too many requests from this address, try again later"}` |
 | `500 Internal Server Error` | Database failure | `{"error": "could not end session"}` |
 
-The stream token is a separate secret and the session row does not name it: the
-client drops it together with the session, and an audio URL that already leaked
-keeps working until its row expires. Other devices of the same account keep
-their own sessions — a logout ends one session, not every one.
+The stream token is a separate secret, but its row names the session it was minted with, so
+logging out deletes it too and an audio URL that already leaked stops working. Other devices
+of the same account keep their own sessions and stream tokens — a logout ends one login, not
+every one.
 
 ### `POST /api/music/upload`
 
@@ -266,7 +267,7 @@ curl -X POST localhost:8080/api/music/upload \
 | `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). The check and the insert share one transaction, so two uploads cannot both pass it; the file is removed again. | `{"error": "this account's library is full: deleting a song is not possible yet, so an admin has to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
 | `408 Request Timeout` | The body did not arrive within 5 minutes | `{"error": "the upload took too long"}` |
 | `429 Too Many Requests` | Upload rate limit reached (3 requests per IP, refilling 1 token every 30 s — its own bucket). Includes a `Retry-After` header (seconds until the next token, at most the 30 s refill window). | `{"error": "too many uploads from this address, try again later"}` |
-| `500 Internal Server Error` | Writing the file or inserting the row failed | `{"error": "could not save the file"}` |
+| `500 Internal Server Error` | Writing the file, checking the quotas or inserting the row failed | `{"error": "could not save the file"}`, `{"error": "could not save the upload"}` or `{"error": "could not load session"}` |
 
 **Notes**
 
@@ -364,7 +365,7 @@ and a dash for the missing length, and filters the four metadata fields as "Unbe
 | `401 Unauthorized` | Unknown or expired token (the row is dropped), or the token's user no longer exists | `{"error": "session is not valid or expired"}` |
 | `429 Too Many Requests` | Rate limit reached (10 requests per IP, refilling 1 token every 12 s — its own bucket). Includes a `Retry-After` header. | `{"error": "too many requests from this address, try again later"}` |
 | `500 Internal Server Error` | Database failure while reading the library | `{"error": "could not list the library"}` |
-| `500 Internal Server Error` | Database failure while checking the token, with the same answers as `GET /api/session` | `{"error": "could not load session"}` or `{"error": "could not load user"}` |
+| `500 Internal Server Error` | Database failure while checking the token, with the same answers as `GET /api/session` | `{"error": "could not load session"}` |
 
 No pagination yet: every row is returned in one answer.
 
@@ -432,7 +433,7 @@ text, because that answer is about the transport rather than the API.
 | `416 Requested Range Not Satisfiable` | A `Range` that cannot be read as bytes (`bytes=abc`), a list of ranges, or one outside the file | plain text `invalid range`, with `Content-Range: bytes */<size>` — the only answer here that is not the JSON shape |
 | `429 Too Many Requests` | Rate limit reached (10 requests per IP, refilling 1 token every 10 s — its own bucket). Includes a `Retry-After` header. | `{"error": "too many requests from this address, try again later"}` |
 | `500 Internal Server Error` | Database failure, or the file could not be opened | `{"error": "could not load the song"}` or `{"error": "could not read the file"}` |
-| `500 Internal Server Error` | Database failure while checking the token, with the same answers as `GET /api/session` | `{"error": "could not load session"}` or `{"error": "could not load user"}` |
+| `500 Internal Server Error` | Database failure while checking the token, with the same answers as `GET /api/session` | `{"error": "could not load session"}` |
 
 **Notes**
 

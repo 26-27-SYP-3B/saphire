@@ -36,3 +36,6 @@ jobs:
 
       - name: cargo test
         run: cargo test
+
+      - name: web client tests
+        run: node --test static/queue_ops.test.mjs

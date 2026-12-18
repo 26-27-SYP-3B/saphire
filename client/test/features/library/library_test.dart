@@ -943,6 +943,21 @@ void main() {
     expect(find.text('Neutrone (Remix)'), findsNothing);
   });
 
+  // A server queue and the local device queue cannot be played as one list, so the page must
+  // not offer a Play all that silently drops the local half.
+  testWidgets('Play all is disabled for a mixed server and local library', (
+    tester,
+  ) async {
+    final local = LocalLibrary();
+    local.add(name: 'lokal.mp3', bytes: Uint8List.fromList([0x49, 0x44, 0x33]));
+    await openLibrary(tester, localLibrary: local);
+
+    final play = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Abspielen'),
+    );
+    expect(play.onPressed, null);
+  });
+
   // Local mode has no server and no session: the songs on this device are all the page
   // needs, and uploading is not something it could offer.
   testWidgets(

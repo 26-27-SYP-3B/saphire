@@ -30,7 +30,26 @@ Future<List<PickedLocal>?> pickLocalAudioFiles() async {
   final picked = await FilePicker.pickFiles(type: FileType.any);
   if (picked.isEmpty) return null;
 
-  return [for (final file in picked) (name: file.name, path: file.path, bytes: await file.readAsBytes())];
+  final files = <PickedLocal>[];
+  for (final file in picked) {
+    final path = file.path;
+    // A device file is played from its path; only the first bytes are needed to see that the
+    // file is audio at all. A browser has no path, so its whole bytes are what gets played.
+    final bytes = path == null ? await file.readAsBytes() : await _firstBytes(file);
+    files.add((name: file.name, path: path, bytes: bytes));
+  }
+  return files;
+}
+
+/// The first bytes the format check reads, without loading a whole song into memory. The
+/// sniffer looks up to 512 bytes ahead (text, tar's header at byte 257).
+Future<Uint8List> _firstBytes(PlatformFile file) async {
+  final bytes = <int>[];
+  await for (final chunk in file.readAsByteStream()) {
+    bytes.addAll(chunk);
+    if (bytes.length >= 512) break;
+  }
+  return Uint8List.fromList(bytes.take(512).toList());
 }
 
 /// A whole folder for the local library, one entry per song in it. Null when the picker

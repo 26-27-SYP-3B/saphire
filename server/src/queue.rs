@@ -66,6 +66,10 @@ pub fn ensure_table(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         )",
         (),
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS queue_entry_user_position ON queue_entry(user_id, position)",
+        (),
+    )?;
     Ok(())
 }
 
