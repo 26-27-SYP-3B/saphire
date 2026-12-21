@@ -41,22 +41,6 @@ pub fn get_by_username(conn: &rusqlite::Connection, username: &str) -> Result<Us
     .map_err(db::failure)
 }
 
-/// Loads a user for a session lookup.
-pub fn get_by_id(conn: &rusqlite::Connection, id: i64) -> Result<User, Failure> {
-    conn.query_row(
-        "SELECT id, username, password_hash FROM user WHERE id = ?1",
-        (id,),
-        |row| {
-            Ok(User {
-                id: row.get(0)?,
-                username: row.get(1)?,
-                password_hash: row.get(2)?,
-            })
-        },
-    )
-    .map_err(db::failure)
-}
-
 /// Saves the user and fills in its id. Uniqueness is enforced by the UNIQUE constraint, not
 /// by a check here, so a race answers as the constraint rather than as a duplicate the
 /// server happened to notice.

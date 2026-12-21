@@ -99,11 +99,9 @@ void main() {
 
     expect(
       () => AuthRepository(dio, SessionStore()).register(username: 'lukas', password: 'geheim123'),
-      throwsA(isA<AuthException>().having(
-        (error) => error.message,
-        'message',
-        'too many registrations from this address',
-      )),
+      throwsA(isA<AuthException>()
+          .having((error) => error.message, 'message', 'too many registrations from this address')
+          .having((error) => error.statusCode, 'statusCode', 429)),
     );
   });
 
@@ -402,7 +400,7 @@ void main() {
     await fillForm(tester, password: 'short');
     await submit(tester, 'Anmelden');
 
-    expect(find.text('Passwort: mindestens 8 Zeichen'), findsOneWidget);
+    expect(find.text('Passwort: mindestens 8 Bytes'), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
   });
 
@@ -438,5 +436,33 @@ void main() {
 
     expect(find.text('Benutzername: nur Buchstaben, Zahlen, Unterstrich, Punkt und Bindestrich'), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
+  });
+
+  // Dropping the token on the device is not a logout on the server: without the call, a token
+  // that leaked out of this device would stay usable for the rest of its lifetime.
+  test('a logout revokes the token on the server', () async {
+    final session = loggedIn();
+    final token = session.token;
+    final adapter = StubAdapter(204, '');
+    final repository = AuthRepository(Dio()..httpClientAdapter = adapter, session);
+
+    await repository.logout();
+
+    expect(adapter.lastOptions?.method, 'POST');
+    expect(adapter.lastOptions?.uri.path, '/api/logout');
+    expect(adapter.lastOptions?.headers['Authorization'], 'Bearer $token');
+    // This device is logged out either way, and the token it used is not kept anywhere.
+    expect(session.isLoggedIn, false);
+    expect(session.token, isNull);
+  });
+
+  // A server that cannot be reached must not keep the device logged in.
+  test('a logout still ends the session on this device when the server is gone', () async {
+    final session = loggedIn();
+    final repository = AuthRepository(Dio()..httpClientAdapter = StubAdapter(500, {'error': 'boom'}), session);
+
+    await repository.logout();
+
+    expect(session.isLoggedIn, false);
   });
 }

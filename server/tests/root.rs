@@ -2,21 +2,21 @@ mod common;
 
 use axum::http::StatusCode;
 
-// The root is the exact root, so a browser tab opened at "/" reaches the page without the page
-// taking over an API path. An API path answered with a method no endpoint serves keeps the
-// method answer the API documents.
+// The root is the app itself, so a browser tab opened at "/" reaches the frontend without a
+// redirect. An API path answered with a method no endpoint serves keeps the method answer the
+// API documents.
 #[tokio::test]
-async fn the_root_forwards_a_browser_to_the_page_without_taking_over_an_api_path() {
+async fn the_root_serves_the_app_without_taking_over_an_api_path() {
     let test = common::setup().await;
 
     let reply = common::get(&test, "/", "").await;
-    assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY, "GET / -> {} ({})", reply.status, reply.body);
-    assert_eq!(
-        common::header(&reply, "location"),
-        "/static/",
-        "GET / answered Location {:?}",
-        common::header(&reply, "location")
+    assert_eq!(reply.status, StatusCode::OK, "GET / -> {} ({})", reply.status, reply.body);
+    assert!(
+        common::header(&reply, "content-type").contains("text/html"),
+        "GET / served as {:?}, wanted text/html",
+        common::header(&reply, "content-type")
     );
+    assert!(reply.body.contains("<title>"), "GET / did not serve the page: {}", reply.body);
 
     let reply = common::get(&test, "/api/register", "").await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "GET /api/register -> {} ({})", reply.status, reply.body);
@@ -53,4 +53,35 @@ async fn an_answer_without_a_handler_keeps_the_documented_shape() {
             reply.headers
         );
     }
+}
+
+// A JSON answer belongs to the caller it was made for. A shared cache that kept it could hand
+// one person's playlists or queue to the next, so no API answer may be stored.
+#[tokio::test]
+async fn an_api_answer_is_not_cacheable() {
+    let test = common::setup().await;
+
+    let reply = common::post(
+        &test,
+        "/api/register",
+        r#"{"username": "cacheuser", "password": "geheim123"}"#,
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "register -> {} ({})", reply.status, reply.body);
+    assert_eq!(
+        common::header(&reply, "cache-control"),
+        "no-store",
+        "a JSON answer without no-store: {:?}",
+        reply.headers
+    );
+
+    let reply = common::get(&test, "/api/session", "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "session without a token -> {} ({})", reply.status, reply.body);
+    assert_eq!(
+        common::header(&reply, "cache-control"),
+        "no-store",
+        "an error answer without no-store: {:?}",
+        reply.headers
+    );
 }

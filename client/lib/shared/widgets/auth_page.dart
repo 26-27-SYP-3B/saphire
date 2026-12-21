@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../shared/widgets/dream.dart';
 import '../../shared/widgets/saphire_logo.dart';
 
 /// Shared layout for login and registration: dark surface, narrow column,
@@ -40,7 +41,8 @@ class AuthPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final scheme = theme.colorScheme;
+    final muted = scheme.onSurfaceVariant;
     final label = linkLabel;
 
     return Scaffold(
@@ -64,50 +66,75 @@ class AuthPage extends StatelessWidget {
                   // Without a fixed width the fields here would have no bounded space.
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      final columnWidth =
-                          constraints.maxWidth < 340.0 ? constraints.maxWidth : 340.0;
+                      final columnWidth = constraints.maxWidth < 420.0
+                          ? constraints.maxWidth
+                          : 420.0;
 
                       return SizedBox(
                         width: columnWidth,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(title, style: theme.textTheme.displaySmall),
-                            const SizedBox(height: 28),
-                            Form(
-                              key: formKey,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: fields,
+                        child: DreamCard(
+                          radius: 24,
+                          shadow: true,
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              DreamTitle(title),
+                              const SizedBox(height: 22),
+                              Form(
+                                key: formKey,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: fields,
+                                ),
                               ),
-                            ),
-                            if (note != null) ...[
-                              const SizedBox(height: 16),
-                              Text(note!, style: TextStyle(color: theme.colorScheme.error)),
-                            ],
-                            const SizedBox(height: 24),
-                            SizedBox(
-                              width: double.infinity,
-                              child: FilledButton(onPressed: onSubmitted, child: Text(buttonLabel)),
-                            ),
-                            if (label != null) ...[
-                              const SizedBox(height: 24),
-                              Wrap(
-                                spacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    linkQuestion ?? '',
-                                    style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                              if (note != null) ...[
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: scheme.error.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: scheme.error.withValues(
+                                        alpha: 0.38,
+                                      ),
+                                    ),
                                   ),
-                                  TextButton(
-                                    onPressed: () => context.go(linkTo!),
-                                    child: Text(label),
+                                  child: Text(
+                                    note!,
+                                    style: TextStyle(color: scheme.error),
                                   ),
-                                ],
+                                ),
+                              ],
+                              if (label != null) ...[
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      linkQuestion ?? '',
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(color: muted),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => context.go(linkTo!),
+                                      child: Text(label),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  onPressed: onSubmitted,
+                                  child: Text(buttonLabel),
+                                ),
                               ),
                             ],
-                          ],
+                          ),
                         ),
                       );
                     },
@@ -122,8 +149,17 @@ class AuthPage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 340),
-                  child: SizedBox(width: double.infinity, child: footer),
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: DreamBadge(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      child: footer!,
+                    ),
+                  ),
                 ),
               ),
           ],

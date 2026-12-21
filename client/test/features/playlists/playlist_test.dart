@@ -135,6 +135,20 @@ Future<void> createPlaylist(WidgetTester tester, String name) async {
 }
 
 void main() {
+  // The phone header's create button is an IconButton.filled on the accent fill; its icon has
+  // to take the on-accent ink, not the theme's action ink.
+  testWidgets('the filled create button paints its icon on its fill', (tester) async {
+    await openPlaylists(tester, size: const Size(500, 900));
+
+    final icon = find.descendant(
+      of: find.byTooltip('Playlist erstellen'),
+      matching: find.byIcon(Icons.add),
+    );
+    expect(icon, findsOneWidget);
+    expect(IconTheme.of(tester.element(icon)).color, DreamTokens.light.onAccent);
+  });
+
+
   test('reads a playlist answer', () async {
     final repository = PlaylistRepository(Dio()..httpClientAdapter = StubAdapter(201, playlistAnswer), loggedIn());
 
@@ -332,7 +346,7 @@ void main() {
     await tester.tap(find.text('Hinzufügen'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Bitte ein Lied aus der Bibliothek'), findsOneWidget);
+    expect(find.text('Wähle ein Lied.'), findsOneWidget);
     // The list and the detail, and nothing else: no request was invented.
     expect(adapter.requests.length, 2);
   });
@@ -521,6 +535,33 @@ void main() {
     expect(find.descendant(of: find.byType(QueuePanel), matching: find.text('song.mp3')), findsWidgets);
   });
 
+  // Two files with the same title are still two different songs; taking the second row out of
+  // a playlist must use that row's file, not the first one with the same title.
+  testWidgets('queueing the second local song with the same title keeps its file', (
+    tester,
+  ) async {
+    final local = LocalLibrary();
+    local.add(name: 'song.mp3', bytes: Uint8List.fromList([0x49, 0x44, 0x33]));
+    local.add(
+      name: 'song.mp3',
+      bytes: Uint8List.fromList([0x49, 0x44, 0x33, 4]),
+    );
+    final playlist = local.createPlaylist('Favoriten')!;
+    local.addToPlaylist(playlist, local.tracks[0]);
+    local.addToPlaylist(playlist, local.tracks[1]);
+    await openLocalPlaylists(tester, local);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Favoriten').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Aktionen für song.mp3').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Zur Warteschlange hinzufügen'));
+    await tester.pumpAndSettle();
+
+    expect(local.queue, hasLength(1));
+    expect(identical(local.queue.single, playlist.songs[1]), isTrue);
+  });
+
   test('a cover is kept under the key it was saved with', () {
     final covers = CoverStore()..save('server:1', Uint8List.fromList([1, 2, 3]));
 
@@ -614,6 +655,77 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(wiring.player.localTitle, 'song.mp3');
+  });
+
+  // A playlist is something the person built; deleting it asks first and leaves the songs.
+  testWidgets('a playlist is deleted after its confirmation', (tester) async {
+    final playlists = StubAdapter(200, [playlistAnswer]);
+    playlists.queue.addAll([
+      (200, [playlistAnswer]),
+      (200, detailAnswer),
+      (204, <String, Object>{}),
+    ]);
+    await openPlaylists(tester, playlists: playlists);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Favoriten').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Playlist-Aktionen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playlist löschen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Playlist löschen?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Löschen'));
+    await tester.pumpAndSettle();
+
+    expect(playlists.lastOptions?.method, 'DELETE');
+    expect(playlists.lastOptions?.uri.path, '/api/playlists/1');
+    expect(
+      find.textContaining('Playlist „Favoriten“ gelöscht.'),
+      findsOneWidget,
+    );
+    expect(find.text('Favoriten'), findsNothing);
+  });
+
+  testWidgets('a local playlist is deleted after its confirmation', (
+    tester,
+  ) async {
+    final local = LocalLibrary()..createPlaylist('Lokal');
+    await openLocalPlaylists(tester, local);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Lokal').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Playlist-Aktionen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playlist löschen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Löschen'));
+    await tester.pumpAndSettle();
+
+    expect(local.playlists, isEmpty);
+    expect(find.textContaining('Playlist „Lokal“ gelöscht.'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the delete keeps the playlist', (tester) async {
+    final playlists = StubAdapter(200, [playlistAnswer]);
+    playlists.queue.addAll([(200, [playlistAnswer]), (200, detailAnswer)]);
+    await openPlaylists(tester, playlists: playlists);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Favoriten').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Playlist-Aktionen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playlist löschen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Abbrechen'));
+    await tester.pumpAndSettle();
+
+    expect(
+      playlists.requests.where((request) => request.method == 'DELETE'),
+      isEmpty,
+    );
+    expect(find.text('Favoriten'), findsWidgets);
   });
 
   // The bar is on every page and the panel it opens is the queue.

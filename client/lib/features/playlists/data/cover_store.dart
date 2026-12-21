@@ -30,7 +30,9 @@ class CoverStore {
       // the other covers with it.
       for (final entry in (await storage.readAll()).entries) {
         if (!entry.key.startsWith(_prefix)) continue;
-        store._covers[entry.key.substring(_prefix.length)] = base64Decode(entry.value);
+        store._covers[entry.key.substring(_prefix.length)] = base64Decode(
+          entry.value,
+        );
       }
     } catch (_) {
       return CoverStore(storage);
@@ -39,6 +41,15 @@ class CoverStore {
   }
 
   Uint8List? operator [](String key) => _covers[key];
+
+  /// Drops the image of a playlist that is gone. A broken keychain must not block the
+  /// deletion, so a refused delete only leaves the bytes behind.
+  Future<void> remove(String key) async {
+    _covers.remove(key);
+    try {
+      await _storage?.delete(key: '$_prefix$key');
+    } catch (_) {}
+  }
 
   /// Keeps the image. Returns false when the device's storage refused it; the cover still
   /// shows for this run, which is all a full or broken storage allows.

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" role="img" aria-labelledby="logo-title logo-desc">
+  <title id="logo-title">Saphire</title>
+  <desc id="logo-desc">A cream geometric S with 45-degree cut ends on a terracotta tile.</desc>
+
+  <!-- The tile is filled with the accent colour because that is the one brand colour that
+       reads on the light paper and the dark surface alike. The file is served on its own
+       (img, favicon, Flutter asset), so it cannot inherit currentColor from the page and
+       has to carry its own contrast. The radius is 218/1200 so that at the 44 px size it
+       is exactly the 8 px corner both front ends clip the logo to. -->
+  <rect width="1200" height="1200" rx="218" fill="#D97757"/>
+
+  <!-- The S is drawn as one filled outline instead of a stroked path so the two end faces
+       can be cut at 45 degrees like a cut stone. Arms sit on a 270-unit pitch with a 136-unit
+       stroke: thick enough to stay bold at 44 px, thin enough that the 67-unit counters do
+       not fill in at favicon size. -->
+  <path fill="#FAF9F5" d="M700 262L836 398L470 398A67 67 0 0 0 470 532L730 532A203 203 0 0 1 730 938
+                            L500 938L364 802L730 802A67 67 0 0 0 730 668L470 668A203 203 0 0 1 470 262Z"/>
+</svg>
