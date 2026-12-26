@@ -90,9 +90,6 @@ let queueGeneration = 0;
 // A read must not apply while a remove/clear write is in flight, or the same row could be
 // taken out twice after a refresh that already saw the delete.
 let queueWrites = 0;
-let progressGeneration = 0;
-let progressRestorePending = false;
-let lastProgressSave = 0;
 const audio = new Audio();
 audio.preload = "metadata";
 audio.volume = state.volume;
@@ -311,7 +308,6 @@ function logout(message = "", { resetRoute = false } = {}) {
   state.searchReady = false;
   state.searchFailed = false;
   state.adminUsers = [];
-  progressGeneration += 1;
   queueGeneration += 1;
   fillGeneration += 1;
   saveSession(null);
@@ -864,38 +860,6 @@ function withManual(entry) {
    Playback
    ====================================================================== */
 
-async function restorePlaybackProgress(trackId) {
-  const generation = ++progressGeneration;
-  progressRestorePending = true;
-  try {
-    const progress = await api.playbackProgress(trackId);
-    if (generation !== progressGeneration || state.audioTrackId !== trackId) return;
-    const apply = () => {
-      if (generation !== progressGeneration || state.audioTrackId !== trackId) return;
-      const target = Math.max(0, Number(progress.position_ms || 0) / 1000);
-      if (target > 0 && (!Number.isFinite(audio.duration) || target < audio.duration)) {
-        try { audio.currentTime = target; } catch (_) {}
-      }
-      progressRestorePending = false;
-    };
-    if (audio.readyState >= 1) apply();
-    else audio.addEventListener("loadedmetadata", apply, { once: true });
-  } catch (_) {
-    // Progress is an enhancement; a failed restore must not prevent playback.
-    if (generation === progressGeneration) progressRestorePending = false;
-  }
-}
-
-function savePlaybackProgress(force = false) {
-  const trackId = state.audioTrackId;
-  if (!trackId || !state.session || progressRestorePending) return;
-  const now = Date.now();
-  if (!force && now - lastProgressSave < 5000) return;
-  lastProgressSave = now;
-  const positionMs = Math.max(0, Math.round((audio.currentTime || 0) * 1000));
-  api.savePlaybackProgress(trackId, positionMs).catch(() => {});
-}
-
 async function playCurrent() {
   const entry = currentEntry();
   if (!entry || !state.session || !state.user) {
@@ -909,8 +873,6 @@ async function playCurrent() {
     state.audioTrackId = entry.track_id;
     audio.src = api.streamUrl(entry.track_id);
     audio.load();
-    lastProgressSave = 0;
-    restorePlaybackProgress(entry.track_id);
   }
   try {
     await audio.play();
@@ -931,8 +893,6 @@ async function playCurrent() {
 }
 
 function stopAudio() {
-  progressGeneration += 1;
-  progressRestorePending = false;
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
@@ -1534,7 +1494,6 @@ audio.addEventListener("play", () => {
   renderFullPlayerIfOpen();
 });
 audio.addEventListener("pause", () => {
-  savePlaybackProgress(true);
   state.playing = false;
   renderPlayer();
   renderFullPlayerIfOpen();
@@ -1543,14 +1502,12 @@ audio.addEventListener("timeupdate", () => {
   state.position = audio.currentTime || 0;
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
   updateProgressUI();
-  savePlaybackProgress();
 });
 audio.addEventListener("loadedmetadata", () => {
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
   updateProgressUI();
 });
 audio.addEventListener("ended", () => {
-  savePlaybackProgress(true);
   nextTrack({ automatic: true });
 });
 audio.addEventListener("error", () => {

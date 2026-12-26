@@ -6,7 +6,6 @@ import '../../../core/storage/file_exists.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../shared/utils/track_display.dart';
 import '../../library/domain/local_track.dart';
-import '../data/playback_progress_repository.dart';
 import 'queue.dart';
 
 /// What a player needs from the audio plugin: open one song, play, pause, stop, and be
@@ -65,19 +64,14 @@ class QueuePlayer {
     required this.queue,
     required this.player,
     required this.session,
-    this.progressRepository,
     Random? random,
   }) : _random = random ?? Random() {
     _subscriptions.add(player.completed.listen((_) => _onCompleted()));
-    _subscriptions.add(player.positionStream.listen(_onPosition));
   }
 
   final PlaybackQueue queue;
   final SongPlayer player;
   final SessionStore session;
-  final PlaybackProgressRepository? progressRepository;
-  bool _progressEnabled = false;
-  DateTime _lastProgressSave = DateTime(0);
 
   final List<StreamSubscription<void>> _subscriptions = [];
   final StreamController<void> _changes = StreamController<void>.broadcast();
@@ -371,36 +365,7 @@ class QueuePlayer {
   /// played, and a page that only records what was left would never show the current one.
   void _recordPlayed(QueueEntry entry) => queue.recordPlayed(entry);
 
-  void _onPosition(Duration position) {
-    if (!_progressEnabled || progressRepository == null) return;
-    final entry = queue.current;
-    if (entry == null || entry.local != null) return;
-    final now = DateTime.now();
-    if (now.difference(_lastProgressSave) < const Duration(seconds: 5)) return;
-    _lastProgressSave = now;
-    final repository = progressRepository!;
-    unawaited(() async {
-      try {
-        await repository.savePosition(entry.trackId, position.inMilliseconds);
-      } on PlaybackProgressException {
-        // A progress write is not allowed to interrupt playback.
-      }
-    }());
-  }
-
-  Future<void> _saveProgress() async {
-    if (!_progressEnabled || progressRepository == null) return;
-    final entry = queue.current;
-    if (entry == null || entry.local != null) return;
-    try {
-      await progressRepository!.savePosition(entry.trackId, player.position.inMilliseconds);
-    } on PlaybackProgressException {
-      // The next periodic save can retry; playback itself is unaffected.
-    }
-  }
-
   Future<void> playCurrent() async {
-    _progressEnabled = false;
     // Nothing is current until a player starts one. A queue that was just filled plays
     // from its first song, which is what pressing play means.
     final entry = queue.current ?? queue.advance();
@@ -445,20 +410,7 @@ class QueuePlayer {
         urlFor(entry.trackId),
         headers: token == null ? const {} : {'Authorization': 'Bearer $token'},
       );
-      if (progressRepository != null) {
-        try {
-          final saved = await progressRepository!.getPosition(entry.trackId);
-          if (saved > Duration.zero &&
-              (player.duration <= Duration.zero || saved < player.duration)) {
-            await player.seek(saved);
-          }
-        } catch (_) {
-          // Resume is optional; the song starts at zero when progress is unavailable.
-        }
-      }
       await player.play();
-      _progressEnabled = true;
-      _lastProgressSave = DateTime(0);
       // The server row opened, so it is what was played last; a row that failed above never
       // reaches this line and stays out of the history.
       _recordPlayed(entry);
@@ -506,7 +458,6 @@ class QueuePlayer {
     final total = player.duration;
     if (total > Duration.zero && to > total) to = total;
     await player.seek(to);
-    await _saveProgress();
   }
 
   /// Jumps by a number of seconds from where the song is now. This is what the ten-second
@@ -598,16 +549,9 @@ class QueuePlayer {
     return true;
   }
 
-  Future<void> pause() async {
-    await _saveProgress();
-    await player.pause();
-  }
+  Future<void> pause() => player.pause();
 
-  Future<void> stop() async {
-    await _saveProgress();
-    _progressEnabled = false;
-    await player.stop();
-  }
+  Future<void> stop() => player.stop();
 
   /// Whether audio is playing right now. A page that removes a row needs this: the row it
   /// is taking out may be the one that is audible, and then the audio has to move with it.
@@ -765,8 +709,6 @@ class QueuePlayer {
   }
 
   Future<void> dispose() async {
-    await _saveProgress();
-    _progressEnabled = false;
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }

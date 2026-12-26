@@ -7,7 +7,7 @@ use axum::middleware::{from_fn, Next};
 use axum::response::Response;
 use axum::Router;
 
-use crate::{admin, cors, db, login, music, playlist, playback, queue, ratelimit, register, respond, session, state, staticfiles};
+use crate::{admin, cors, db, login, music, playlist, queue, ratelimit, register, respond, session, state, staticfiles};
 
 /// One bucket per endpoint group, so a login flood cannot starve registration and a player
 /// that reads its queue cannot stop the library. Separate buckets are the point: a client that
@@ -17,7 +17,6 @@ pub struct Limiters {
     pub login: Arc<ratelimit::RateLimiter>,
     pub session: Arc<ratelimit::RateLimiter>,
     pub admin: Arc<ratelimit::RateLimiter>,
-    pub playback: Arc<ratelimit::RateLimiter>,
     /// Uploads move whole files, so this bucket is smaller on purpose.
     pub upload: Arc<ratelimit::RateLimiter>,
     /// Reading the library and streaming one song are their own buckets, so a client that polls
@@ -35,7 +34,6 @@ pub fn default_limiters() -> Limiters {
         login: Arc::new(ratelimit::new(5, Duration::from_secs(12))),
         session: Arc::new(ratelimit::new(10, Duration::from_secs(12))),
         admin: Arc::new(ratelimit::new(10, Duration::from_secs(12))),
-        playback: Arc::new(ratelimit::new(10, Duration::from_secs(12))),
         upload: Arc::new(ratelimit::new(3, Duration::from_secs(30))),
         library: Arc::new(ratelimit::new(10, Duration::from_secs(12))),
         stream: Arc::new(ratelimit::new(10, Duration::from_secs(10))),
@@ -53,7 +51,6 @@ pub fn test_limiters() -> Limiters {
         login: big(),
         session: big(),
         admin: big(),
-        playback: big(),
         upload: big(),
         library: big(),
         stream: big(),
@@ -68,7 +65,6 @@ pub fn app(db: &db::Db, library: &str, static_dir: &str, limiters: &Limiters) ->
         .merge(admin::routes(state::state(db, limiters.admin.clone(), library)))
         .merge(login::routes(state::state(db, limiters.login.clone(), library)))
         .merge(session::routes(state::state(db, limiters.session.clone(), library)))
-        .merge(playback::routes(state::state(db, limiters.playback.clone(), library)))
         .merge(music::upload_routes(state::state(db, limiters.upload.clone(), library)))
         .merge(music::list_routes(state::state(db, limiters.library.clone(), library)))
         .merge(music::stream_routes(state::state(db, limiters.stream.clone(), library)))

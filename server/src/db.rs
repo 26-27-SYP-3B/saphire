@@ -4,7 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_rusqlite::{rusqlite, Connection};
 
-use crate::{music, playlist, playback, queue, respond::Failure, session, user};
+use crate::{music, playlist, queue, respond::Failure, session, user};
 
 pub type Db = Arc<Mutex<Connection>>;
 
@@ -71,7 +71,6 @@ pub async fn open_db_with(path: &str) -> Result<Db, Failure> {
         // The library tables live in their own domain files. The same for playlists and the
         // queue.
         music::ensure_table(conn).map_err(failure)?;
-        playback::ensure_table(conn).map_err(failure)?;
         playlist::ensure_tables(conn).map_err(failure)?;
         queue::ensure_table(conn).map_err(failure)?;
         Ok(())

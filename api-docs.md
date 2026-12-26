@@ -519,9 +519,9 @@ between 1 and 9999. The response is `200 OK` with the updated track row.
 ### `DELETE /api/music/{id}`
 
 Deletes a song for its uploader or an administrator. The transaction removes the track, its
-playlist and queue references, and its playback-progress rows, then keeps playlist and queue
-positions contiguous. After commit the stored file is removed; an already missing file is
-also a successful delete. A file-removal failure after commit answers `500` with
+playlist and queue references, then keeps playlist and queue positions contiguous. After commit
+the stored file is removed; an already missing file is also a successful delete. A file-removal
+failure after commit answers `500` with
 `the song was deleted, but its file could not be removed`.
 
 A successful delete answers `204 No Content`. The other statuses are the same as for
@@ -793,38 +793,6 @@ Empties the queue. `204 No Content`, no body. The songs stay in the library.
   queue see the same list, not the same playback.
 - The audio for an entry comes from `GET /api/music/{track_id}`. A queue entry is a
   reference, so the title and the file can change under it.
-
----
-
-### Playback progress
-
-Playback position is stored per user and per song, so a returning client can resume without
-sharing one user's position with another. It does not store a global now-playing device.
-
-#### `GET /api/playback/progress/{track_id}`
-
-Returns `200 OK` with `{"track_id": 4, "position_ms": 1234, "updated_at": 1794039606}`.
-When the user has not saved a position yet, `position_ms` and `updated_at` are both `0`.
-An unknown or deleted song answers `404`; authentication and rate-limit errors are the same
-as for other protected endpoints.
-
-#### `PUT /api/playback/progress/{track_id}`
-
-Body: `{"position_ms": 1234}`. Saves or replaces the caller's position and answers `200 OK`
-with the progress row. `position_ms` must be non-negative and cannot exceed a known song
-duration and is capped at 24 hours when the duration is unknown. Invalid values answer `400`;
-an unknown song answers `404`. These endpoints use their own playback rate-limit bucket. The
-table is:
-
-```sql
-CREATE TABLE IF NOT EXISTS playback_progress (
-    user_id INTEGER NOT NULL REFERENCES user(id),
-    track_id INTEGER NOT NULL REFERENCES track(id),
-    position_ms INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (user_id, track_id)
-)
-```
 
 ---
 

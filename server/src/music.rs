@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_rusqlite::rusqlite;
 
-use crate::{clock, db, hex, jsonbody, metadata, pathvalue, playback, ratelimit, respond, respond::Failure, sanitize, session, state::AppState, user};
+use crate::{clock, db, hex, jsonbody, metadata, pathvalue, ratelimit, respond, respond::Failure, sanitize, session, state::AppState, user};
 
 /// The largest file one upload may store. It is the file's size, not the body's: the framing
 /// around it has its own allowance ([`UPLOAD_FRAMING_SLACK`]).
@@ -386,7 +386,6 @@ pub fn delete_track(
         .map_err(db::failure)?;
     conn.execute("DELETE FROM queue_entry WHERE track_id = ?1", (id,))
         .map_err(db::failure)?;
-    playback::delete_for_track(conn, id)?;
     conn.execute("DELETE FROM track WHERE id = ?1", (id,))
         .map_err(db::failure)?;
     renumber_references(conn, "playlist_song", "playlist_id", &playlist_ids)?;

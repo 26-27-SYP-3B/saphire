@@ -84,8 +84,7 @@ start of a file before the rest is read; a `Range` header answers just that part
 `GET /api/music/search` — server-side, paginated search over title, artist, album and genre.
 `PATCH /api/music/{id}` edits metadata and `DELETE /api/music/{id}` removes a song for its
 uploader or an admin, including its playlist/queue references and stored file.
-`GET /api/playback/progress/{track_id}` and `PUT /api/playback/progress/{track_id}` save and
-restore one user's resume position. `GET /api/admin/users` and
+`GET /api/admin/users` and
 `PATCH /api/admin/users/{id}` let administrators list accounts and change roles; the first
 account is the initial admin and the last admin cannot be demoted.
 

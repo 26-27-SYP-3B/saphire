@@ -32,8 +32,6 @@ pub enum Failure {
     UserNotFound,
     /// Demoting the last administrator would leave the server unmanageable.
     LastAdmin,
-    /// A saved position is outside the playable part of the song.
-    InvalidPosition,
     PlaylistNotYours,
     SongNotInLibrary,
     /// Names the slot it is about, so the answer says which position was empty and in what
@@ -63,7 +61,6 @@ impl fmt::Display for Failure {
             Failure::Forbidden => write!(f, "administrator privileges are required"),
             Failure::UserNotFound => write!(f, "user is not in the user list"),
             Failure::LastAdmin => write!(f, "at least one administrator is required"),
-            Failure::InvalidPosition => write!(f, "playback position is outside the allowed range"),
             Failure::PlaylistNotYours => write!(f, "playlist is not in your playlists"),
             Failure::SongNotInLibrary => write!(f, "song is not in the library"),
             Failure::PositionNotThere { container, position } => {
@@ -179,7 +176,7 @@ pub fn answer(err: &Failure, db_message: &str) -> Response<Body> {
         Failure::Unique | Failure::LastAdmin => StatusCode::CONFLICT,
         Failure::Forbidden => StatusCode::FORBIDDEN,
         Failure::UserNotFound | Failure::PlaylistNotYours | Failure::SongNotInLibrary | Failure::PositionNotThere { .. } => StatusCode::NOT_FOUND,
-        Failure::PlaylistFull | Failure::QueueFull | Failure::QueueSource | Failure::InvalidPosition => StatusCode::BAD_REQUEST,
+        Failure::PlaylistFull | Failure::QueueFull | Failure::QueueSource => StatusCode::BAD_REQUEST,
         Failure::QuotaAccount | Failure::QuotaServer => StatusCode::INSUFFICIENT_STORAGE,
     };
 

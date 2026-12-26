@@ -93,11 +93,6 @@ export function createApi(getSession) {
     deleteTrack: (id) => request(`/api/music/${id}`, { method: "DELETE" }),
     adminUsers: () => request("/api/admin/users"),
     setUserRole: (id, role) => request(`/api/admin/users/${id}`, { method: "PATCH", body: { role } }),
-    playbackProgress: (trackId) => request(`/api/playback/progress/${trackId}`),
-    savePlaybackProgress: (trackId, positionMs) => request(`/api/playback/progress/${trackId}`, {
-      method: "PUT",
-      body: { position_ms: positionMs },
-    }),
     upload,
     playlists: () => request("/api/playlists"),
     playlist: (id) => request(`/api/playlists/${id}`),

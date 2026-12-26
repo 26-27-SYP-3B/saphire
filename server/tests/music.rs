@@ -1468,20 +1468,11 @@ async fn library_changes_enforce_permissions_and_clean_references() {
     }
     let reply = common::post(&test, "/api/queue", r#"{"source":"library"}"#, &lukas).await;
     assert_eq!(reply.status, StatusCode::OK, "fill queue -> {} ({})", reply.status, reply.body);
-    let reply = common::put(
-        &test,
-        &format!("/api/playback/progress/{first}"),
-        r#"{"position_ms":10}"#,
-        &lukas,
-    )
-    .await;
-    assert_eq!(reply.status, StatusCode::OK, "save progress -> {} ({})", reply.status, reply.body);
     let first_name = common::run(&test, move |conn| music::get_by_id(conn, first)).await.stored_name;
 
     let reply = common::delete(&test, &format!("/api/music/{first}"), &lukas).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "delete -> {} ({})", reply.status, reply.body);
     assert!(!test.library.join(first_name).exists(), "the stored file was not removed");
-    assert_eq!(common::count(&test, "playback_progress").await, 0);
     let reply = common::get(&test, &format!("/api/playlists/{playlist}"), &lukas).await;
     let detail = common::json(&reply.body);
     assert_eq!(detail["songs"].as_array().expect("songs").len(), 1, "playlist cleanup: {detail}");
