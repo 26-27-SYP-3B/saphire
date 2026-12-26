@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../core/storage/session_store.dart';
 import '../core/storage/settings_store.dart';
 import '../core/utils/pick_image.dart';
+import '../features/admin/data/admin_repository.dart';
+import '../features/admin/presentation/admin_screen.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/auth/presentation/auth_screen.dart';
 import '../features/home/presentation/home_screen.dart';
@@ -37,7 +39,7 @@ import '../features/upload/data/upload_repository.dart';
 /// The pages a login may return to. A "from" address is a path in this app, never an absolute
 /// URL or a path the router does not know: either would turn the login form into a redirect to
 /// something the user never asked for, or into an error page.
-const _fromPaths = {'/home', '/library', '/playlists', '/settings'};
+const _fromPaths = {'/home', '/library', '/playlists', '/settings', '/admin'};
 
 String? _safeFrom(String? value) {
   if (value == null || value.isEmpty || value.contains('\\')) return null;
@@ -63,6 +65,9 @@ GoRouter buildRouter({
   LocalLibrary? localLibrary,
   CoverStore? covers,
   PickImage? pickImage,
+  // Null in a test that does not visit the admin page: the route then builds its
+  // own repository from the dio and the session it already has.
+  AdminRepository? admin,
   required Dio dio,
 }) {
   final settingsStore = settings ?? SettingsStore();
@@ -170,6 +175,20 @@ GoRouter buildRouter({
           queues: queues,
           queue: queue,
           player: player,
+          session: session,
+          settings: settingsStore,
+          localLibrary: localLibrary,
+        ),
+      ),
+      GoRoute(
+        path: '/admin',
+        builder: (context, state) => AdminScreen(
+          admin: admin ?? AdminRepository(dio, session),
+          auth: auth,
+          player: player,
+          queues: queues,
+          playlists: playlists,
+          library: library,
           session: session,
           settings: settingsStore,
           localLibrary: localLibrary,

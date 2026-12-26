@@ -84,6 +84,22 @@ pub async fn post(test: &Test, path: &str, body: &str, token: &str) -> Reply {
     call_with_headers(test, "POST", path, body.as_bytes(), &headers).await
 }
 
+pub async fn patch(test: &Test, path: &str, body: &str, token: &str) -> Reply {
+    let mut headers = Vec::new();
+    if !token.is_empty() {
+        headers.push(("authorization", format!("Bearer {token}")));
+    }
+    call_with_headers(test, "PATCH", path, body.as_bytes(), &headers).await
+}
+
+pub async fn put(test: &Test, path: &str, body: &str, token: &str) -> Reply {
+    let mut headers = Vec::new();
+    if !token.is_empty() {
+        headers.push(("authorization", format!("Bearer {token}")));
+    }
+    call_with_headers(test, "PUT", path, body.as_bytes(), &headers).await
+}
+
 pub async fn get(test: &Test, path: &str, token: &str) -> Reply {
     let mut headers = Vec::new();
     if !token.is_empty() {

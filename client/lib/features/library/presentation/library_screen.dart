@@ -1336,12 +1336,115 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Future<void> _editTrack(Track track) async {
+    if (track.isLocal) return;
+    final title = TextEditingController(text: track.title);
+    final artist = TextEditingController(text: track.artist);
+    final album = TextEditingController(text: track.album);
+    final genre = TextEditingController(text: track.genre);
+    final year = TextEditingController(text: track.year == 0 ? '' : '${track.year}');
+    final result = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Metadaten bearbeiten'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: title, decoration: const InputDecoration(labelText: 'Titel')),
+              TextField(controller: artist, decoration: const InputDecoration(labelText: 'Interpret')),
+              TextField(controller: album, decoration: const InputDecoration(labelText: 'Album')),
+              TextField(controller: genre, decoration: const InputDecoration(labelText: 'Genre')),
+              TextField(
+                controller: year,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Jahr'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, {
+              'title': title.text,
+              'artist': artist.text,
+              'album': album.text,
+              'genre': genre.text,
+              'year': int.tryParse(year.text) ?? 0,
+            }),
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+    title.dispose();
+    artist.dispose();
+    album.dispose();
+    genre.dispose();
+    year.dispose();
+    if (result == null || !mounted) return;
+
+    await _control(() async {
+      final updated = await widget.library.update(
+        track.id,
+        title: result['title'] as String,
+        artist: result['artist'] as String,
+        album: result['album'] as String,
+        genre: result['genre'] as String,
+        year: result['year'] as int,
+      );
+      if (!mounted) return;
+      setState(() {
+        _tracks = [
+          for (final entry in _tracks) entry.id == updated.id ? updated : entry,
+        ];
+      });
+      showAppSnack(context, 'Metadaten gespeichert.');
+    });
+  }
+
+  Future<void> _deleteTrack(Track track) async {
+    if (track.isLocal) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Song löschen?'),
+        content: Text('„${track.title}“ wird aus der Bibliothek und den Warteschlangen entfernt.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Löschen'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _control(() async {
+      await widget.library.delete(track.id);
+      if (!mounted) return;
+      setState(() => _tracks.removeWhere((entry) => entry.id == track.id));
+      showAppSnack(context, 'Song gelöscht.');
+    });
+  }
+
   Widget _menu(Track track) {
     return PopupMenuButton<String>(
       tooltip: 'Aktionen für ${track.title}',
       onSelected: (value) {
         if (value == 'queue') {
           _addToQueue(track);
+        } else if (value == 'edit') {
+          _editTrack(track);
+        } else if (value == 'delete') {
+          _deleteTrack(track);
         } else {
           _addToPlaylist(track, value);
         }
@@ -1375,6 +1478,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 value: '${playlist.id}',
                 child: Text('Zur Playlist „${playlist.name}“'),
               ),
+        ],
+        if (!track.isLocal) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'edit', child: Text('Metadaten bearbeiten')),
+          const PopupMenuItem(value: 'delete', child: Text('Song löschen')),
         ],
       ],
     );
@@ -1419,11 +1527,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
               value: playlist.name,
               child: Text('Zur Playlist „${playlist.name}“'),
             ),
+        if (!track.isLocal) ...[
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'edit', child: Text('Metadaten bearbeiten')),
+          const PopupMenuItem(value: 'delete', child: Text('Song löschen')),
+        ],
       ],
     );
     if (value == null) return;
     if (value == 'queue') {
       await _addToQueue(track);
+    } else if (value == 'edit') {
+      await _editTrack(track);
+    } else if (value == 'delete') {
+      await _deleteTrack(track);
     } else {
       await _addToPlaylist(track, value);
     }

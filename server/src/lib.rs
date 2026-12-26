@@ -2,6 +2,7 @@
 //! written through the helpers in `respond`.
 
 pub mod app;
+pub mod admin;
 pub mod clock;
 pub mod cors;
 pub mod db;

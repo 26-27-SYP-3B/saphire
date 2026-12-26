@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_rusqlite::rusqlite;
 
-use crate::{clock, db, hex, metadata, pathvalue, ratelimit, respond, respond::Failure, sanitize, session, state::AppState};
+use crate::{clock, db, hex, jsonbody, metadata, pathvalue, ratelimit, respond, respond::Failure, sanitize, session, state::AppState, user};
 
 /// The largest file one upload may store. It is the file's size, not the body's: the framing
 /// around it has its own allowance ([`UPLOAD_FRAMING_SLACK`]).
@@ -92,7 +92,7 @@ pub const AUDIO_EXTENSIONS: [(&str, &str); 7] = [
 /// `metadata`). A file that does not say them stays empty or zero, and the client filters and
 /// shows them as "Unbekannt". Field order is the order `api-docs.md` documents, so the answer
 /// and the documentation read the same.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: i64,
     #[serde(skip)]
@@ -113,6 +113,16 @@ pub struct Track {
     pub size: i64,
     pub content_type: String,
     pub uploaded_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackUpdateRequest {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<i64>,
 }
 
 /// The columns a track is read with, in the order `scan_track` expects. The uploader is joined
@@ -251,6 +261,138 @@ pub fn get_by_id(conn: &rusqlite::Connection, id: i64) -> Result<Track, Failure>
     .map_err(db::failure)
 }
 
+fn track_for_management(
+    conn: &rusqlite::Connection,
+    id: i64,
+    caller: &user::User,
+) -> Result<Track, Failure> {
+    let track = get_by_id(conn, id).map_err(|error| match error {
+        Failure::NoRows => Failure::SongNotInLibrary,
+        other => other,
+    })?;
+    if track.user_id != caller.id && !user::is_admin(caller) {
+        return Err(Failure::Forbidden);
+    }
+    Ok(track)
+}
+
+pub fn update_track(
+    conn: &rusqlite::Connection,
+    id: i64,
+    caller: &user::User,
+    changes: TrackUpdateRequest,
+) -> Result<Track, Failure> {
+    let mut track = track_for_management(conn, id, caller)?;
+    if let Some(title) = changes.title {
+        track.title = title;
+    }
+    if let Some(artist) = changes.artist {
+        track.artist = artist;
+    }
+    if let Some(album) = changes.album {
+        track.album = album;
+    }
+    if let Some(genre) = changes.genre {
+        track.genre = genre;
+    }
+    if let Some(year) = changes.year {
+        track.year = year;
+    }
+
+    conn.execute(
+        "UPDATE track SET title = ?1, artist = ?2, album = ?3, genre = ?4, year = ?5 WHERE id = ?6",
+        (
+            &track.title,
+            &track.artist,
+            &track.album,
+            &track.genre,
+            track.year,
+            id,
+        ),
+    )
+    .map_err(db::failure)?;
+    get_by_id(conn, id)
+}
+
+fn reference_ids(
+    conn: &rusqlite::Connection,
+    query: &str,
+    track_id: i64,
+) -> Result<Vec<i64>, Failure> {
+    let mut statement = conn.prepare(query).map_err(db::failure)?;
+    let rows = statement
+        .query_map((track_id,), |row| row.get::<_, i64>(0))
+        .map_err(db::failure)?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row.map_err(db::failure)?);
+    }
+    Ok(ids)
+}
+
+/// Position columns have no uniqueness constraint, so renumbering can be done row by row
+/// without a transient collision. The table and owner column are fixed internal literals;
+/// every value comes from a bound parameter.
+fn renumber_references(
+    conn: &rusqlite::Connection,
+    table: &str,
+    owner_column: &str,
+    ids: &[i64],
+) -> Result<(), Failure> {
+    for id in ids {
+        let select = format!("SELECT position FROM {table} WHERE {owner_column} = ?1 ORDER BY position");
+        let mut statement = conn.prepare(&select).map_err(db::failure)?;
+        let rows = statement
+            .query_map((id,), |row| row.get::<_, i64>(0))
+            .map_err(db::failure)?;
+        let mut positions = Vec::new();
+        for row in rows {
+            positions.push(row.map_err(db::failure)?);
+        }
+        drop(statement);
+
+        let update = format!("UPDATE {table} SET position = ?1 WHERE {owner_column} = ?2 AND position = ?3");
+        for (index, old_position) in positions.into_iter().enumerate() {
+            let new_position = index as i64 + 1;
+            if old_position != new_position {
+                conn.execute(&update, (new_position, id, old_position))
+                    .map_err(db::failure)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Deletes the row and its references together. The file is removed by the handler after the
+/// transaction commits, so a database failure cannot leave a row pointing at a missing file.
+pub fn delete_track(
+    conn: &rusqlite::Connection,
+    id: i64,
+    caller: &user::User,
+) -> Result<Track, Failure> {
+    let track = track_for_management(conn, id, caller)?;
+    let playlist_ids = reference_ids(
+        conn,
+        "SELECT DISTINCT playlist_id FROM playlist_song WHERE track_id = ?1",
+        id,
+    )?;
+    let queue_users = reference_ids(
+        conn,
+        "SELECT DISTINCT user_id FROM queue_entry WHERE track_id = ?1",
+        id,
+    )?;
+
+    conn.execute("DELETE FROM playlist_song WHERE track_id = ?1", (id,))
+        .map_err(db::failure)?;
+    conn.execute("DELETE FROM queue_entry WHERE track_id = ?1", (id,))
+        .map_err(db::failure)?;
+    conn.execute("DELETE FROM track WHERE id = ?1", (id,))
+        .map_err(db::failure)?;
+    renumber_references(conn, "playlist_song", "playlist_id", &playlist_ids)?;
+    renumber_references(conn, "queue_entry", "user_id", &queue_users)?;
+    Ok(track)
+}
+
 /// The whole library ordered by id, as one full row per song. The library is shared, so the
 /// list shows who added a song and what the file said about itself; a row without tags reads as
 /// empty metadata and a length of 0, which the client shows as a dash and filters as "Unbekannt"
@@ -269,6 +411,148 @@ pub fn list(conn: &rusqlite::Connection) -> Result<Vec<Track>, Failure> {
         tracks.push(row.map_err(db::failure)?);
     }
     Ok(tracks)
+}
+
+pub const DEFAULT_SEARCH_LIMIT: i64 = 50;
+pub const MAX_SEARCH_LIMIT: i64 = 100;
+pub const MAX_SEARCH_QUERY_LEN: usize = 200;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct SearchResponse {
+    pub items: Vec<Track>,
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Escapes the three characters that have a special meaning in a SQLite LIKE pattern. The
+/// query remains a bound parameter; escaping only changes what the user typed means.
+fn like_pattern(query: &str) -> String {
+    let mut pattern = String::with_capacity(query.len() + 2);
+    pattern.push('%');
+    for character in query.chars() {
+        match character {
+            '\\' => pattern.push_str("\\\\"),
+            '%' => pattern.push_str("\\%"),
+            '_' => pattern.push_str("\\_"),
+            other => pattern.push(other),
+        }
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// Searches the shared library in the database instead of downloading every row to a client.
+/// SQLite's LIKE matching is case-insensitive for ASCII, which covers the project's usernames
+/// and the usual music metadata; the pattern is parameterized and wildcards are escaped.
+pub fn search(
+    conn: &rusqlite::Connection,
+    query: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<SearchResponse, Failure> {
+    let pattern = like_pattern(query);
+    let condition = "title LIKE ?1 ESCAPE '\\' OR artist LIKE ?1 ESCAPE '\\' OR album LIKE ?1 ESCAPE '\\' OR genre LIKE ?1 ESCAPE '\\'";
+    let total: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM track WHERE {condition}"),
+            (&pattern,),
+            |row| row.get(0),
+        )
+        .map_err(db::failure)?;
+
+    let sql = format!(
+        "SELECT {TRACK_COLUMNS} FROM track JOIN user ON user.id = track.user_id \
+         WHERE {condition} ORDER BY title COLLATE NOCASE, track.id LIMIT ?2 OFFSET ?3"
+    );
+    let mut statement = conn.prepare(&sql).map_err(db::failure)?;
+    let rows = statement
+        .query_map((&pattern, limit, offset), scan_track)
+        .map_err(db::failure)?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row.map_err(db::failure)?);
+    }
+    Ok(SearchResponse { items, total, limit, offset })
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decodes one query component, including the `+` form used by browser URLSearchParams.
+fn decode_query_component(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            b'%' if index + 2 < bytes.len() => {
+                let high = hex_digit(bytes[index + 1])?;
+                let low = hex_digit(bytes[index + 2])?;
+                decoded.push(high * 16 + low);
+                index += 3;
+            }
+            b'%' => return None,
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn query_parameter(req: &Request, name: &str) -> Result<Option<String>, String> {
+    let Some(query) = req.uri().query() else {
+        return Ok(None);
+    };
+    for part in query.split('&') {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        if decode_query_component(key).as_deref() == Some(name) {
+            return decode_query_component(value)
+                .map(Some)
+                .ok_or_else(|| "the search query must be valid UTF-8".to_string());
+        }
+    }
+    Ok(None)
+}
+
+fn search_parameters(req: &Request) -> Result<(String, i64, i64), String> {
+    let query = query_parameter(req, "q")?.unwrap_or_default().trim().to_string();
+    if query.is_empty() {
+        return Err("q must not be empty".to_string());
+    }
+    if query.chars().count() > MAX_SEARCH_QUERY_LEN {
+        return Err(format!("q is at most {MAX_SEARCH_QUERY_LEN} characters"));
+    }
+
+    let limit = match query_parameter(req, "limit")? {
+        Some(value) => value
+            .parse::<i64>()
+            .ok()
+            .filter(|value| (1..=MAX_SEARCH_LIMIT).contains(value))
+            .ok_or_else(|| format!("limit must be a number between 1 and {MAX_SEARCH_LIMIT}"))?,
+        None => DEFAULT_SEARCH_LIMIT,
+    };
+    let offset = match query_parameter(req, "offset")? {
+        Some(value) => value
+            .parse::<i64>()
+            .ok()
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| "offset must be a non-negative number".to_string())?,
+        None => 0,
+    };
+    Ok((query, limit, offset))
 }
 
 /// Turns an uploaded name into a name inside the library. It is generated here from random
@@ -835,6 +1119,129 @@ pub async fn handle_upload(State(state): State<AppState>, req: Request) -> Respo
 }
 
 
+fn clean_metadata(value: &str, field: &str) -> Result<String, String> {
+    let cleaned = sanitize::without_control_chars(value, MAX_TITLE_LEN + 1);
+    if cleaned.chars().count() > MAX_TITLE_LEN {
+        return Err(format!("{field} is at most {MAX_TITLE_LEN} characters"));
+    }
+    Ok(cleaned)
+}
+
+fn clean_update(body: TrackUpdateRequest) -> Result<TrackUpdateRequest, String> {
+    if body.title.is_none()
+        && body.artist.is_none()
+        && body.album.is_none()
+        && body.genre.is_none()
+        && body.year.is_none()
+    {
+        return Err("at least one field must be provided".to_string());
+    }
+    let title = body.title.map(|value| clean_metadata(&value, "title")).transpose()?;
+    if title.as_deref() == Some("") {
+        return Err("title must not be empty".to_string());
+    }
+    let artist = body.artist.map(|value| clean_metadata(&value, "artist")).transpose()?;
+    let album = body.album.map(|value| clean_metadata(&value, "album")).transpose()?;
+    let genre = body.genre.map(|value| clean_metadata(&value, "genre")).transpose()?;
+    if body.year.is_some_and(|year| !(0..=9999).contains(&year)) {
+        return Err("year must be between 0 and 9999".to_string());
+    }
+    Ok(TrackUpdateRequest { title, artist, album, genre, year: body.year })
+}
+
+pub async fn handle_search(State(state): State<AppState>, req: Request) -> Response {
+    let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
+    if !ok {
+        return respond::rate_limited("too many requests from this address, try again later", retry);
+    }
+    if let Err(response) = session::caller(&state, session::bearer(&req)).await {
+        return response;
+    }
+    let (query, limit, offset) = match search_parameters(&req) {
+        Ok(parameters) => parameters,
+        Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
+    };
+
+    match db::call(&state.db, move |conn| search(conn, &query, limit, offset)).await {
+        Ok(result) => respond::json(StatusCode::OK, &result),
+        Err(err) => respond::answer(&err, "could not search the library"),
+    }
+}
+
+pub async fn handle_update(
+    State(state): State<AppState>,
+    id: pathvalue::PathText,
+    req: Request,
+) -> Response {
+    let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
+    if !ok {
+        return respond::rate_limited("too many requests from this address, try again later", retry);
+    }
+    let caller = match session::caller(&state, session::bearer(&req)).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let id = match pathvalue::parse_positive(&id.0, "song id") {
+        Ok(id) => id,
+        Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
+    };
+    let body = match jsonbody::read_object::<TrackUpdateRequest>(req.into_body(), "a metadata field").await {
+        Ok(body) => body,
+        Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
+    };
+    let changes = match clean_update(body) {
+        Ok(changes) => changes,
+        Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
+    };
+
+    let updated = db::call(&state.db, move |conn| update_track(conn, id, &caller, changes)).await;
+    match updated {
+        Ok(track) => respond::json(StatusCode::OK, &track),
+        Err(err) => respond::answer(&err, "could not update the song"),
+    }
+}
+
+pub async fn handle_delete(
+    State(state): State<AppState>,
+    id: pathvalue::PathText,
+    req: Request,
+) -> Response {
+    let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
+    if !ok {
+        return respond::rate_limited("too many requests from this address, try again later", retry);
+    }
+    let caller = match session::caller(&state, session::bearer(&req)).await {
+        Ok(caller) => caller,
+        Err(response) => return response,
+    };
+    let id = match pathvalue::parse_positive(&id.0, "song id") {
+        Ok(id) => id,
+        Err(message) => return respond::error(StatusCode::BAD_REQUEST, &message),
+    };
+
+    let deleted = db::call(&state.db, move |conn| {
+        let tx = conn.transaction().map_err(db::failure)?;
+        let track = delete_track(&tx, id, &caller)?;
+        tx.commit().map_err(db::failure)?;
+        Ok(track)
+    })
+    .await;
+    match deleted {
+        Ok(track) => {
+            let target = std::path::Path::new(&state.library).join(&track.stored_name);
+            match tokio::fs::remove_file(target).await {
+                Ok(()) => respond::no_content(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => respond::no_content(),
+                Err(_) => respond::error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the song was deleted, but its file could not be removed",
+                ),
+            }
+        }
+        Err(err) => respond::answer(&err, "could not delete the song"),
+    }
+}
+
 pub async fn handle_list(State(state): State<AppState>, req: Request) -> Response {
     let (ok, retry) = ratelimit::allow(&state.limiter, &ratelimit::client_ip(&req));
     if !ok {
@@ -1053,11 +1460,16 @@ fn query_token(req: &Request) -> Option<String> {
 }
 
 pub fn list_routes(state: AppState) -> Router {
-    Router::new().route("/api/music", get(handle_list)).with_state(state)
+    Router::new()
+        .route("/api/music", get(handle_list))
+        .route("/api/music/search", get(handle_search))
+        .with_state(state)
 }
 
 pub fn stream_routes(state: AppState) -> Router {
-    Router::new().route("/api/music/{id}", get(handle_stream)).with_state(state)
+    Router::new()
+        .route("/api/music/{id}", get(handle_stream).delete(handle_delete).patch(handle_update))
+        .with_state(state)
 }
 
 pub fn upload_routes(state: AppState) -> Router {

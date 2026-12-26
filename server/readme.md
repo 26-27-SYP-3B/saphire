@@ -12,7 +12,9 @@ Run the server
 ```
 
 From `server/` the same is `just build` and `just run`; `just check` and `just test`
-run clippy and the test suite.
+run clippy and the test suite. For a clean container rebuild and start, run
+`./setup.sh` from this directory; it uses the Compose file in the project root and
+preserves the named data/library volumes.
 
 ## Endpoints
 
@@ -23,7 +25,7 @@ curl -X POST localhost:8080/api/register \
   -d '{"username": "lukas", "password": "secure-pass-123"}'
 ```
 
-Returns `201 Created` with `{"id": 1, "username": "lukas"}`, `400` for invalid
+Returns `201 Created` with `{"id": 1, "username": "lukas", "role": "admin"}`, `400` for invalid
 input, `409` if the username is taken, `429` when rate limited. Passwords are
 stored as bcrypt hashes (cost 12) and never returned. Note: the database schema
 changed (username/password instead of name/email); delete an old `saphire.db`
@@ -78,6 +80,13 @@ start of a file before the rest is read; a `Range` header answers just that part
 `206` and `Content-Range`. Both need the `Authorization: Bearer` rule of
 `GET /api/session`; the file route also accepts the login's `stream_token` in the query
 (`?token=…`) for the browser player.
+
+`GET /api/music/search` — server-side, paginated search over title, artist, album and genre.
+`PATCH /api/music/{id}` edits metadata and `DELETE /api/music/{id}` removes a song for its
+uploader or an admin, including its playlist/queue references and stored file.
+`GET /api/admin/users` and
+`PATCH /api/admin/users/{id}` let administrators list accounts and change roles; the first
+account is the initial admin and the last admin cannot be demoted.
 
 `POST /api/playlists` and `GET /api/playlists` — playlists belong to the user who
 created them, unlike the shared library. `GET /api/playlists/{id}` shows one playlist

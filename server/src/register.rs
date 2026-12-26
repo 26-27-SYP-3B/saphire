@@ -128,6 +128,7 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
         id: 0,
         username,
         password_hash: hash,
+        role: user::ROLE_USER.to_string(),
     };
 
     // The insert takes the model by reference, so the row that was stored is what comes back

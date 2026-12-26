@@ -26,6 +26,12 @@ pub enum Failure {
     /// The token is unknown, expired, or its user is gone.
     SessionNotFound,
     SessionDb,
+    /// An authenticated user tried to use an administrator-only endpoint.
+    Forbidden,
+    /// An administration lookup named no account.
+    UserNotFound,
+    /// Demoting the last administrator would leave the server unmanageable.
+    LastAdmin,
     PlaylistNotYours,
     SongNotInLibrary,
     /// Names the slot it is about, so the answer says which position was empty and in what
@@ -52,6 +58,9 @@ impl fmt::Display for Failure {
             Failure::MissingAuthHeader => write!(f, "authorization header with a Bearer token is missing"),
             Failure::SessionNotFound => write!(f, "session is not valid or expired"),
             Failure::SessionDb => write!(f, "could not load session"),
+            Failure::Forbidden => write!(f, "administrator privileges are required"),
+            Failure::UserNotFound => write!(f, "user is not in the user list"),
+            Failure::LastAdmin => write!(f, "at least one administrator is required"),
             Failure::PlaylistNotYours => write!(f, "playlist is not in your playlists"),
             Failure::SongNotInLibrary => write!(f, "song is not in the library"),
             Failure::PositionNotThere { container, position } => {
@@ -61,7 +70,7 @@ impl fmt::Display for Failure {
             Failure::QueueFull => write!(f, "the queue holds at most {} songs", queue::MAX_ENTRIES),
             Failure::QuotaAccount => write!(
                 f,
-                "this account's library is full: deleting a song is not possible yet, so an admin has to free space"
+                "this account's library is full: delete one of your uploads or ask an admin to free space"
             ),
             Failure::QuotaServer => write!(
                 f,
@@ -164,8 +173,9 @@ pub fn answer(err: &Failure, db_message: &str) -> Response<Body> {
     let status = match err {
         Failure::MissingAuthHeader | Failure::SessionNotFound => StatusCode::UNAUTHORIZED,
         Failure::SessionDb | Failure::NoRows | Failure::Db(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        Failure::Unique => StatusCode::CONFLICT,
-        Failure::PlaylistNotYours | Failure::SongNotInLibrary | Failure::PositionNotThere { .. } => StatusCode::NOT_FOUND,
+        Failure::Unique | Failure::LastAdmin => StatusCode::CONFLICT,
+        Failure::Forbidden => StatusCode::FORBIDDEN,
+        Failure::UserNotFound | Failure::PlaylistNotYours | Failure::SongNotInLibrary | Failure::PositionNotThere { .. } => StatusCode::NOT_FOUND,
         Failure::PlaylistFull | Failure::QueueFull | Failure::QueueSource => StatusCode::BAD_REQUEST,
         Failure::QuotaAccount | Failure::QuotaServer => StatusCode::INSUFFICIENT_STORAGE,
     };

@@ -1,6 +1,7 @@
 mod common;
 
 use axum::http::StatusCode;
+use saphire_server::{db, session};
 
 // A logout has to take the token back on the server. Dropping it on the client only is not a
 // revocation: a token that leaked out of a client would stay usable for its whole lifetime.
@@ -94,6 +95,62 @@ async fn a_logout_also_ends_the_stream_token_of_that_login() {
     assert_eq!(reply.status, StatusCode::OK, "another login's session was ended -> {}", reply.status);
 }
 
+// A valid session can replace a stream token revoked by a server update. The replacement is
+// tied to the same login, so logout still revokes it and another login is untouched.
+#[tokio::test]
+async fn a_session_can_refresh_its_stream_token()  {
+    let test  = common::setup().await;
+    let reply  = common::post(&test,  "/api/register", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::CREATED, "register  ->  {}  ({})", reply.status, reply.body);
+    let reply  = common::post(&test,  "/api/login", r#"{"username": "lukas", "password": "valid-password"}"#, "").await;
+    assert_eq!(reply.status, StatusCode::OK, "login  ->  {}  ({})", reply.status, reply.body);
+    let login  = common::json(&reply.body);
+    let session_token  = login["token"].as_str().expect("a session token").to_string();
+    let old_stream  = login["stream_token"].as_str().expect("a stream token").to_string();
+    let expires_at  = login["expires_at"].as_i64().expect("an expiry");
+
+    // A current token is idempotent: refreshing it must not rotate or duplicate it.
+    let reply = common::post(
+        &test,
+        "/api/session/stream-token",
+        &format!(r#"{{"stream_token":"{old_stream}"}}"#),
+        &session_token,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "valid refresh -> {} ({})", reply.status, reply.body);
+    assert_eq!(common::json(&reply.body)["stream_token"].as_str(), Some(old_stream.as_str()));
+    assert_eq!(common::count(&test, "stream_session").await, 1);
+
+    let reply  = common::upload(&test,  &session_token,  "file",  "song.wav",  &common::tiny_wav()).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "upload  ->  {}  ({})", reply.status, reply.body);
+    let id  = common::json(&reply.body)["id"].as_i64().expect("a song id");
+
+    // Simulate the old migration deleting the stream row while leaving the session valid.
+    common::run(&test, move |conn| {
+        conn.execute("DELETE FROM stream_session", ()).map_err(db::failure)?;
+        Ok(())
+    })
+    .await;
+    let reply  = common::post(&test,  "/api/session/stream-token",  &format!(r#"{{"stream_token":"{old_stream}"}}"#),  &session_token).await;
+    assert_eq!(reply.status, StatusCode::OK, "refresh  ->  {}  ({})", reply.status, reply.body);
+    let refreshed  = common::json(&reply.body);
+    let new_stream  = refreshed["stream_token"].as_str().expect("a new stream token").to_string();
+    assert_ne!(new_stream, old_stream, "refresh returned the old token");
+    assert_eq!(refreshed["expires_at"].as_i64(), Some(expires_at), "refresh extended the session");
+
+    let reply  = common::get(&test,  &format!("/api/music/{id}?token={old_stream}"),  "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "the old token survived rotation");
+    let reply  = common::get(&test,  &format!("/api/music/{id}?token={new_stream}"),  "").await;
+    assert_eq!(reply.status, StatusCode::OK, "the replacement token cannot play:  {}", reply.body);
+
+    let reply  = common::post(&test,  "/api/logout",  "",  &session_token).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "logout  ->  {}  ({})", reply.status, reply.body);
+    let reply  = common::get(&test,  &format!("/api/music/{id}?token={new_stream}"),  "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "logout left the replacement token valid");
+    let reply  = common::post(&test,  "/api/session/stream-token",  "",  "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "refresh without a session was accepted");
+}
+
 // The logout removes the row, not the user or anything else the account owns.
 #[tokio::test]
 async fn a_logout_leaves_the_account_and_its_data_alone() {
@@ -120,4 +177,59 @@ async fn a_logout_leaves_the_account_and_its_data_alone() {
     // The old token stayed dead.
     let reply = common::get(&test, "/api/playlists", &token).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "old token after a new login -> {} ({})", reply.status, reply.body);
+}
+
+#[tokio::test]
+async fn expired_refresh_commits_its_cleanup() {
+    let test = common::setup().await;
+    let reply = common::post(
+        &test,
+        "/api/register",
+        r#"{"username":"lukas","password":"valid-password"}"#,
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let reply = common::post(
+        &test,
+        "/api/login",
+        r#"{"username":"lukas","password":"valid-password"}"#,
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let login = common::json(&reply.body);
+    let token = login["token"].as_str().expect("session token").to_string();
+    let stream = login["stream_token"].as_str().expect("stream token").to_string();
+    let session_hash = session::hash_token(&token);
+
+    common::run(&test, move |conn| {
+        conn.execute("UPDATE session SET expires_at = 0 WHERE token_hash = ?1", (&session_hash,))
+            .map_err(db::failure)?;
+        conn.execute("UPDATE stream_session SET expires_at = 0 WHERE session_hash = ?1", (&session_hash,))
+            .map_err(db::failure)?;
+        Ok(())
+    })
+    .await;
+
+    let reply = common::post(
+        &test,
+        "/api/session/stream-token",
+        &format!(r#"{{"stream_token":"{stream}"}}"#),
+        &token,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "expired refresh -> {} ({})", reply.status, reply.body);
+    let remaining = common::run(&test, move |conn| {
+        let session_hash = session::hash_token(&token);
+        let sessions: i64 = conn
+            .query_row("SELECT COUNT(*) FROM session WHERE token_hash = ?1", (&session_hash,), |row| row.get(0))
+            .map_err(db::failure)?;
+        let streams: i64 = conn
+            .query_row("SELECT COUNT(*) FROM stream_session WHERE session_hash = ?1", (&session_hash,), |row| row.get(0))
+            .map_err(db::failure)?;
+        Ok(sessions + streams)
+    })
+    .await;
+    assert_eq!(remaining, 0, "expired rows were rolled back");
 }
