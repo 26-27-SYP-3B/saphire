@@ -64,7 +64,7 @@ trailing content are rejected. Body is limited to 4 KiB.
 
 | Status | When | Example body |
 |---|---|---|
-| `201 Created` | User registered | `{"id": 1, "username": "lukas"}` |
+| `201 Created` | User registered | `{"id": 1, "username": "lukas", "role": "admin"}` |
 | `400 Bad Request` | Malformed JSON, unknown fields, oversized body, or a username/password that fails the rules | `{"error": "password must be at least 8 bytes"}` |
 | `409 Conflict` | Username already taken | `{"error": "username is not available"}` |
 | `429 Too Many Requests` | Rate limit reached (5 requests per IP, refilling 1 token every 12 s). Includes a `Retry-After` header with the seconds until the next token (never more than the 12 s refill window). | `{"error": "too many registrations from this address, try again later"}` |
@@ -78,12 +78,15 @@ curl -X POST localhost:8080/api/register \
 ```
 
 ```json
-{ "id": 1, "username": "lukas" }
+{ "id": 1, "username": "lukas", "role": "admin" }
 ```
 
 **Notes**
 
-- The password hash is never serialized to JSON (`#[serde(skip)]` on the model).
+- The first account is the initial `admin`; later registrations are `user`. The role is
+  account metadata for administration, not another login field, and the password hash is
+  never serialized to JSON (`#[serde(skip)]` on the model). Existing databases are migrated
+  by adding the role column and promoting the oldest account when no admin exists.
 - Username existence checks are deliberately timed to not leak whether a
   username exists: the hash is computed before the insert is attempted.
 - The rate limiter reads `X-Forwarded-For` only when the direct peer is this
@@ -102,7 +105,8 @@ curl -X POST localhost:8080/api/register \
   CREATE TABLE IF NOT EXISTS user (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user'
   )
   ```
 
@@ -167,7 +171,7 @@ Authorization: Bearer <token>
 
 | Status | When | Example body |
 |---|---|---|
-| `200 OK` | Token valid and not expired | `{"id": 1, "username": "lukas"}` |
+| `200 OK` | Token valid and not expired | `{"id": 1, "username": "lukas", "role": "admin"}` |
 | `401 Unauthorized` | Missing `Authorization: Bearer` header | `{"error": "authorization header with a Bearer token is missing"}` |
 | `401 Unauthorized` | Unknown or expired token (the row is dropped), or the token's user no longer exists | `{"error": "session is not valid or expired"}` |
 | `429 Too Many Requests` | Session rate limit reached. Includes a `Retry-After` header (seconds until the next token, at most the 12 s refill window). | `{"error": "too many requests from this address, try again later"}` |
@@ -195,6 +199,24 @@ CREATE TABLE IF NOT EXISTS stream_session (
     expires_at INTEGER NOT NULL
 )
 ```
+
+### `POST /api/session/stream-token`
+
+Returns a stream token for the current login. If the supplied token is still valid, it is
+returned unchanged so another open tab keeps playing. If it was revoked or expired, the server
+issues a replacement tied to the same session and expiry. Logout deletes the replacement with
+the session.
+
+```
+POST /api/session/stream-token
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+Body: `{"stream_token": "the token currently stored by the client"}`. Unknown fields are
+rejected. The response is `200 OK` with `{"stream_token": "…", "expires_at": 1794039606}`.
+The same `401`, `429`, and `500` responses as `GET /api/session` apply, with
+`{"error": "could not create session"}` for a token creation or storage failure.
 
 ### `POST /api/logout`
 
@@ -264,7 +286,7 @@ curl -X POST localhost:8080/api/music/upload \
 | `401 Unauthorized` | Unknown or expired token | `{"error": "session is not valid or expired"}` |
 | `400 Bad Request` | Not `multipart/form-data`, no file, the field is not named `file`, an empty file, a name with no usable characters, a file without an extension whose bytes say nothing (`{"error": "the uploaded file has no extension that says what it is"}`), or content that is not audio | `{"error": "the uploaded file is not audio, its content reads as application/zip"}` |
 | `413 Payload Too Large` | Upload larger than 100 MiB | `{"error": "upload is larger than 100 MiB"}` |
-| `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). The check and the insert share one transaction, so two uploads cannot both pass it; the file is removed again. | `{"error": "this account's library is full: deleting a song is not possible yet, so an admin has to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
+| `507 Insufficient Storage` | The account's own library is full (4 GiB per uploader, summed over its songs), or the whole library is full (20 GiB). The check and the insert share one transaction, so two uploads cannot both pass it; the file is removed again. | `{"error": "this account's library is full: delete one of your uploads or ask an admin to free space"}` or `{"error": "the server's library is full: an admin has to free space before more songs can be uploaded"}` |
 | `408 Request Timeout` | The body did not arrive within 5 minutes | `{"error": "the upload took too long"}` |
 | `429 Too Many Requests` | Upload rate limit reached (3 requests per IP, refilling 1 token every 30 s — its own bucket). Includes a `Retry-After` header (seconds until the next token, at most the 30 s refill window). | `{"error": "too many uploads from this address, try again later"}` |
 | `500 Internal Server Error` | Writing the file, checking the quotas or inserting the row failed | `{"error": "could not save the file"}`, `{"error": "could not save the upload"}` or `{"error": "could not load session"}` |
@@ -367,7 +389,37 @@ and a dash for the missing length, and filters the four metadata fields as "Unbe
 | `500 Internal Server Error` | Database failure while reading the library | `{"error": "could not list the library"}` |
 | `500 Internal Server Error` | Database failure while checking the token, with the same answers as `GET /api/session` | `{"error": "could not load session"}` |
 
-No pagination yet: every row is returned in one answer.
+The unfiltered list still returns every row in one answer. Use `GET /api/music/search` for
+bounded, server-side search pages.
+
+### `GET /api/music/search`
+
+Searches the shared library in SQLite and returns one bounded page. Authentication and the
+library rate-limit bucket are the same as for `GET  /api/music`.
+
+```
+GET  /api/music/search?q=<term>&limit=<1-100>&offset=<0-or-more>
+Authorization: Bearer <token>
+```
+
+`q` is required, trimmed, non-empty, and at most 200 characters. It matches `title`, `artist`,
+`album`, or `genre`; ASCII case is ignored and `%`, `_`, and `\` in the term are treated as
+literal characters. Results are ordered by title and then id. `limit` defaults to 50 and is at
+most 100; `offset` defaults to 0.
+
+**Response shape** — `items` contains the same track rows as `GET  /api/music`:
+
+```json
+{ "items": [], "total": 0, "limit": 50, "offset": 0 }
+```
+
+| Status | When |
+|---|---|
+| `200 OK` | A search page, including an empty page beyond the result set |
+| `400 Bad Request` | Missing/empty/overlong `q`, invalid UTF-8, or an invalid `limit`/`offset` |
+| `401 Unauthorized` | Missing, unknown, or expired session |
+| `429 Too Many Requests` | Library rate limit reached; includes `Retry-After` |
+| `500 Internal Server Error` | Database failure while searching |
 
 ### `GET /api/music/{id}`
 
@@ -447,6 +499,53 @@ text, because that answer is about the transport rather than the API.
   record written at upload time.
 
 ---
+
+### `PATCH /api/music/{id}`
+
+Changes library metadata without replacing the audio file. The caller must be the uploader or
+an administrator. The strict JSON body contains at least one of `title`, `artist`, `album`,
+`genre`, or `year`; unknown fields are rejected. Text fields are trimmed, control characters
+are removed, and each is at most 200 characters. `title` cannot be empty; `year` is `0` or
+between 1 and 9999. The response is `200 OK` with the updated track row.
+
+| Status | When |
+|---|---|
+| `400 Bad Request` | Invalid body or metadata value |
+| `401 Unauthorized` | Missing, unknown, or expired session |
+| `403 Forbidden` | The caller is neither the uploader nor an admin |
+| `404 Not Found` | The song is not in the library |
+| `429` / `500` | Stream rate limit or database failure |
+
+### `DELETE /api/music/{id}`
+
+Deletes a song for its uploader or an administrator. The transaction removes the track, its
+playlist and queue references, and its playback-progress rows, then keeps playlist and queue
+positions contiguous. After commit the stored file is removed; an already missing file is
+also a successful delete. A file-removal failure after commit answers `500` with
+`the song was deleted, but its file could not be removed`.
+
+A successful delete answers `204 No Content`. The other statuses are the same as for
+`PATCH  /api/music/{id}`.
+
+### Administration
+
+The first registered account is the initial administrator. Existing databases are migrated
+without removing their users; the oldest account becomes admin only when no admin exists.
+Administrators can list accounts and change roles, but the server always keeps at least one
+admin. Ordinary users receive `403 Forbidden` from these endpoints.
+
+#### `GET /api/admin/users`
+
+Returns all accounts ordered by id as `[{"id": 1, "username": "lukas", "role": "admin"}]`.
+Password hashes are never included. Responses are `200`, `401`, `403`, `429`, or `500` as
+appropriate.
+
+#### `PATCH /api/admin/users/{id}`
+
+Body: `{"role": "admin"}` or `{"role": "user"}`. The response is `200 OK` with the updated
+account. Invalid roles answer `400`; an unknown account answers `404`; trying to demote the
+last admin answers `409` with `at least one administrator is required`. Authentication,
+authorization, the administration rate-limit bucket, and database failures use the statuses above.
 
 ### Playlists
 
@@ -697,6 +796,38 @@ Empties the queue. `204 No Content`, no body. The songs stay in the library.
 
 ---
 
+### Playback progress
+
+Playback position is stored per user and per song, so a returning client can resume without
+sharing one user's position with another. It does not store a global now-playing device.
+
+#### `GET /api/playback/progress/{track_id}`
+
+Returns `200 OK` with `{"track_id": 4, "position_ms": 1234, "updated_at": 1794039606}`.
+When the user has not saved a position yet, `position_ms` and `updated_at` are both `0`.
+An unknown or deleted song answers `404`; authentication and rate-limit errors are the same
+as for other protected endpoints.
+
+#### `PUT /api/playback/progress/{track_id}`
+
+Body: `{"position_ms": 1234}`. Saves or replaces the caller's position and answers `200 OK`
+with the progress row. `position_ms` must be non-negative and cannot exceed a known song
+duration and is capped at 24 hours when the duration is unknown. Invalid values answer `400`;
+an unknown song answers `404`. These endpoints use their own playback rate-limit bucket. The
+table is:
+
+```sql
+CREATE TABLE IF NOT EXISTS playback_progress (
+    user_id INTEGER NOT NULL REFERENCES user(id),
+    track_id INTEGER NOT NULL REFERENCES track(id),
+    position_ms INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, track_id)
+)
+```
+
+---
+
 ## Upcoming
 
 Planned, in rough order:
@@ -706,13 +837,9 @@ Planned, in rough order:
   that lets a user drag a song needs. Shuffle and repeat are not here: they are a device
   choice, not something the server can answer.
 - `PATCH /api/playlists/{id}` — rename a playlist. Creating and deleting are covered.
-- Search inside the library — `GET /api/music?q=<term>`, the same rows as the list but only
-  the ones whose title contains `q`, case-insensitive, ordered by title. `q` must not be
-  empty. This is what a page that searches needs: while the list has no search, the client
-  reads the whole library and filters what it got.
-- Pagination for `GET /api/music` and `GET /api/playlists`, once one answer is too much.
-  The current caps (200 songs per playlist, 200 entries per queue) keep one answer
-  bounded until then.
+- Pagination for the unfiltered `GET /api/music` list and `GET /api/playlists`, once one
+  answer is too much. Search already has bounded pages; the current caps (200 songs per
+  playlist, 200 entries per queue) keep the other answers bounded until then.
 - The equalizer has no API yet. Playlists and the queue do — see **Implemented** above.
 
 ---

@@ -2,10 +2,16 @@ use axum::extract::{Request, State};
 use axum::routing::{get, post};
 use axum::{http::StatusCode, response::Response, Router};
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamTokenRequest {
+    pub stream_token: String,
+}
 use sha2::{Digest, Sha256};
 use tokio_rusqlite::rusqlite;
 
-use crate::{clock, db, hex, ratelimit, respond, respond::Failure, state::AppState, user};
+use crate::{clock, db, hex, jsonbody, ratelimit, respond, respond::Failure, state::AppState, user};
 
 /// How long a login stays valid. Short enough that a stolen token does not live forever,
 /// long enough for a normal school day.
@@ -181,7 +187,7 @@ pub fn find_user(conn: &rusqlite::Connection, token: &str) -> Result<user::User,
     let token_hash = hash_token(token);
     let row = conn
         .query_row(
-            "SELECT u.id, u.username, u.password_hash, s.expires_at
+            "SELECT u.id, u.username, u.password_hash, u.role, s.expires_at
              FROM session s JOIN user u ON u.id = s.user_id
              WHERE s.token_hash = ?1",
             (&token_hash,),
@@ -191,8 +197,9 @@ pub fn find_user(conn: &rusqlite::Connection, token: &str) -> Result<user::User,
                         id: row.get(0)?,
                         username: row.get(1)?,
                         password_hash: row.get(2)?,
+                        role: row.get(3)?,
                     },
-                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
                 ))
             },
         )
@@ -279,6 +286,98 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
     }
 }
 
+/// Issues a replacement stream token only when the presented one is stale. A valid token is
+/// returned unchanged so another open tab keeps playing; logout still deletes the replacement.
+pub async fn handle_stream_token(State(state): State<AppState>, req: Request)  -> Response  {
+    let  (ok, retry)  = ratelimit::allow(&state.limiter,  &ratelimit::client_ip(&req));
+    if  !ok  {
+        return respond::rate_limited("too many requests from this address, try again later", retry);
+     }
+
+    let token  = match bearer(&req)  {
+        Some(token)  => token,
+        None  => return respond::answer(&Failure::MissingAuthHeader,  "could not load session"),
+     };
+    let body  = match jsonbody::read_object::<StreamTokenRequest>(req.into_body(),  "\"stream_token\"").await  {
+        Ok(body)  => body,
+        Err(message)  => return respond::error(StatusCode::BAD_REQUEST,  &message),
+     };
+    let session_hash  = hash_token(&token);
+    let current_hash  = hash_token(&body.stream_token);
+    let stream_token  = match new_token()  {
+        Ok(token)  => token,
+        Err(error)  => return respond::answer(&error,  "could not create session"),
+     };
+    let stream_hash  = hash_token(&stream_token);
+    let now  = clock::unix_now();
+    let saved  = db::call(&state.db, move  |conn|  {
+        let tx  = conn.transaction().map_err(db::failure)?;
+        let  (user_id, expires_at):  (i64, i64)  = tx
+            .query_row(
+                "SELECT user_id, expires_at FROM session WHERE token_hash  =  ?1",
+                (&session_hash,),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| match db::failure(error)  {
+                Failure::NoRows  => Failure::SessionNotFound,
+                Failure::Db(_)  => Failure::SessionDb,
+                other  => other,
+            })?;
+        if clock::unix_now()  >= expires_at  {
+            tx.execute("DELETE FROM session WHERE token_hash  =  ?1",  (&session_hash,))
+                .map_err(db::failure)?;
+            tx.execute("DELETE FROM stream_session WHERE session_hash  =  ?1",  (&session_hash,))
+                .map_err(db::failure)?;
+            // The cleanup belongs to the expired row, so commit it before returning the 401.
+            // Dropping the transaction here would roll both deletes back.
+            tx.commit().map_err(db::failure)?;
+            return Err(Failure::SessionNotFound);
+         }
+        let current_valid: bool = match tx
+            .query_row(
+                "SELECT 1 FROM stream_session WHERE token_hash  =  ?1 AND session_hash  =  ?2 AND expires_at  >  ?3",
+                (&current_hash,  &session_hash, now),
+                |_| Ok(true),
+            )
+            .map_err(db::failure)
+        {
+            Ok(valid) => valid,
+            Err(Failure::NoRows) => false,
+            Err(err) => return Err(err),
+        };
+        if current_valid  {
+            tx.commit().map_err(db::failure)?;
+            return Ok((expires_at, body.stream_token.clone()));
+         }
+        // Never delete a token that belongs to another login. Only this session's stale row
+        // may be removed; other devices keep their own stream sessions.
+        tx.execute(
+            "DELETE FROM stream_session WHERE token_hash  =  ?1 AND session_hash  =  ?2",
+            (&current_hash, &session_hash),
+        )
+        .map_err(db::failure)?;
+        tx.execute("DELETE FROM stream_session WHERE expires_at  <=  ?1",  (now,))
+            .map_err(db::failure)?;
+        insert_stream(&tx,  &StreamSession  {
+            token_hash: stream_hash,
+            user_id,
+            session_hash: session_hash.clone(),
+            expires_at,
+        })?;
+        tx.commit().map_err(db::failure)?;
+        Ok((expires_at, stream_token.clone()))
+    })
+    .await;
+
+    match saved  {
+        Ok((expires_at, token))  => respond::json(StatusCode::OK,  &serde_json::json!({
+            "stream_token": token,
+            "expires_at": expires_at,
+        })),
+        Err(error)  => respond::answer(&error,  "could not create session"),
+     }
+}
+
 /// Ends the session the presented token belongs to. Without this a token that leaked out of a
 /// client would stay usable for its whole 24 h, because nothing on the server could take it
 /// back: the client dropping it is not a revocation.
@@ -325,6 +424,7 @@ pub async fn handle_logout(State(state): State<AppState>, req: Request) -> Respo
 pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/session", get(handle))
+        .route("/api/session/stream-token", post(handle_stream_token))
         .route("/api/logout", post(handle_logout))
         .with_state(state)
 }

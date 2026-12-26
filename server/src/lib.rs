@@ -2,6 +2,7 @@
 //! written through the helpers in `respond`.
 
 pub mod app;
+pub mod admin;
 pub mod clock;
 pub mod cors;
 pub mod db;
@@ -12,6 +13,7 @@ pub mod metadata;
 pub mod music;
 pub mod pathvalue;
 pub mod playlist;
+pub mod playback;
 pub mod queue;
 pub mod ratelimit;
 pub mod register;

@@ -67,8 +67,11 @@ flutter build apk --release
   Upcoming).
 - There is no device selection endpoint: playback always happens on the device that sends the
   request.
-- Search filters the library the app read once; there is no search endpoint yet (api-docs.md,
-  Upcoming), so a library changed on the server is only seen when the library is read again.
+- Server songs use the paginated search endpoint; local device songs are still filtered on
+  the device. A library change made elsewhere is only seen when the library is read again.
+- Server-song edit/delete and admin role management are available. Folder scanning and
+  transcoding are not implemented yet; playback progress is saved per user, not as a global
+  now-playing device.
 - A local file's tags are read once when the song is added and stored with it; a later tag edit
   is not picked up.
 - The design is kept on the device: there is no account setting for it yet, so a second device

@@ -15,12 +15,17 @@ class LibraryException implements Exception {
   String toString() => message;
 }
 
+/// One page of a server search: the songs that matched and how many matched in
+/// total. `total` can be larger than `items.length`, because the server returns
+/// a bounded page (api-docs.md, GET /api/music/search).
+typedef SearchPage = ({List<Track> items, int total});
+
 /// Reads the shared library. Only a logged-in user may read it, so the stored session
 /// token goes as a Bearer header, like every other call.
 ///
-/// There is no search endpoint (see api-docs.md, Upcoming), so this gives the whole
-/// library and the page filters what it got. shortcut: no pagination and no server-side
-/// search, upgrade when GET /api/music has one.
+/// The unfiltered list comes from GET /api/music; the bounded, server-side search from
+/// GET /api/music/search. A page that only needs matches uses the search, so a large
+/// library is not read whole for one query.
 class LibraryRepository {
   LibraryRepository(this._dio, this.session);
 
@@ -53,6 +58,76 @@ class LibraryRepository {
     } on TypeError {
       // A row that is not the documented object throws here rather than showing half a song.
       throw LibraryException(unreadableAnswer);
+    }
+  }
+
+  /// One bounded page of GET /api/music/search. The query is trimmed; an empty query is
+  /// refused by the server with a 400, so a page that has no query does not call this.
+  Future<SearchPage> search(String query, {int limit = 50, int offset = 0}) async {
+    try {
+      final response = await _dio.get(
+        '$apiBaseUrl/api/music/search',
+        queryParameters: {'q': query.trim(), 'limit': limit, 'offset': offset},
+        options: Options(headers: _headers),
+      );
+
+      final data = response.data;
+      if (data is! Map<String, dynamic>) throw LibraryException(unreadableAnswer);
+      final items = [
+        for (final row in data['items'] as List<dynamic>? ?? const [])
+          Track.fromJson(row as Map<String, dynamic>),
+      ];
+      // JSON numbers arrive as double on the web, so the cast goes through num.
+      final total = (data['total'] as num?)?.toInt() ?? items.length;
+      return (items: items, total: total);
+    } on DioException catch (error) {
+      throw LibraryException(serverErrorMessage(error));
+    } on TypeError {
+      throw LibraryException(unreadableAnswer);
+    }
+  }
+
+  /// PATCH /api/music/{id}: changes the metadata of one song without replacing its
+  /// file. Only the fields that are passed are sent; the server rejects a body with
+  /// none of them. Returns the updated track row.
+  Future<Track> update(
+    int id, {
+    String? title,
+    String? artist,
+    String? album,
+    String? genre,
+    int? year,
+  }) async {
+    final fields = <String, Object>{};
+    if (title != null) fields['title'] = title;
+    if (artist != null) fields['artist'] = artist;
+    if (album != null) fields['album'] = album;
+    if (genre != null) fields['genre'] = genre;
+    if (year != null) fields['year'] = year;
+    try {
+      final response = await _dio.patch(
+        '$apiBaseUrl/api/music/$id',
+        data: fields,
+        options: Options(headers: _headers),
+      );
+      return Track.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (error) {
+      throw LibraryException(serverErrorMessage(error));
+    } on TypeError {
+      throw LibraryException(unreadableAnswer);
+    }
+  }
+
+  /// DELETE /api/music/{id}. The server removes the song, its playlist and queue
+  /// references and its playback-progress rows; the answer has no body.
+  Future<void> delete(int id) async {
+    try {
+      await _dio.delete(
+        '$apiBaseUrl/api/music/$id',
+        options: Options(headers: _headers),
+      );
+    } on DioException catch (error) {
+      throw LibraryException(serverErrorMessage(error));
     }
   }
 }

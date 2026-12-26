@@ -680,6 +680,21 @@ function queueRowHTML(app, entry, { history = false, index = -1, position = null
     </div>`;
 }
 
+export function adminHTML(app) {
+  const users = app.state.adminUsers || [];
+  if (!users.length) return '<p class="muted">Keine Konten gefunden.</p>';
+  return `<div style="display:grid;gap:10px">${users.map((user) => `
+    <div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
+      <div style="min-width:0;flex:1">
+        <strong>${esc(user.username)}</strong>
+        <div class="muted" style="font-size:12.5px">${user.role === "admin" ? "Administrator" : "Benutzer"}</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" data-action="toggle-user-role" data-id="${user.id}">
+        ${user.role === "admin" ? "Zu Benutzer machen" : "Zu Admin machen"}
+      </button>
+    </div>`).join("")}</div>`;
+}
+
 export function accountHTML(app) {
   const choice = app.state.themeChoice;
   const item = (value, label, iconName) => `
@@ -704,6 +719,7 @@ export function accountHTML(app) {
     ${colorFieldHTML()}
     <p class="notice warn" data-cf-hint hidden>Hinweis: Diese Farbe hat wenig Kontrast zum Hintergrund. Texte, Knöpfe und dünne Linien bekommen deshalb einen besser lesbaren Ton.</p>
     <button class="btn btn-outline" data-action="accent-reset" style="margin-top:12px">${icon("refresh", "sm")} Zurücksetzen</button>
+    ${app.state.user?.role === "admin" ? `<button class="btn btn-outline btn-block" data-action="open-admin" style="justify-content:flex-start;margin-top:8px">${icon("settings")} Administration</button>` : ""}
     <p class="eyebrow" style="margin:16px 0 8px">Hilfe</p>
     <button class="btn btn-outline btn-block" data-action="shortcuts" style="justify-content:flex-start">${icon("keyboard")} Tastenkürzel anzeigen</button>
     <button class="btn btn-outline btn-block" data-action="logout" style="justify-content:flex-start;margin-top:8px">${icon("arrow-left")} Abmelden</button>`;

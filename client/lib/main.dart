@@ -13,6 +13,7 @@ import 'features/playlists/data/cover_store.dart';
 import 'features/playlists/data/playlist_repository.dart';
 import 'features/player/data/just_audio_player.dart';
 import 'features/player/data/media_service.dart';
+import 'features/player/data/playback_progress_repository.dart';
 import 'features/player/data/queue_repository.dart';
 import 'features/player/domain/player.dart';
 import 'features/player/domain/queue.dart';
@@ -37,7 +38,12 @@ Future<void> main() async {
   final queue = PlaybackQueue();
   final player = JustAudioPlayer();
 
-  final queuePlayer = QueuePlayer(queue: queue, player: player, session: session);
+  final queuePlayer = QueuePlayer(
+    queue: queue,
+    player: player,
+    session: session,
+    progressRepository: PlaybackProgressRepository(dio, session),
+  );
 
   // A phone builds the media notification, the lock-screen controls and the Bluetooth buttons from
   // what a handler reports; that is the plugin's work, this app only supplies the handler over the

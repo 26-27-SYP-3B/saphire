@@ -734,7 +734,7 @@ async fn a_full_library_is_answered_as_the_docs_say() {
     for (failure, message) in [
         (
             saphire_server::respond::Failure::QuotaAccount,
-            "this account's library is full: deleting a song is not possible yet, so an admin has to free space",
+            "this account's library is full: delete one of your uploads or ask an admin to free space",
         ),
         (
             saphire_server::respond::Failure::QuotaServer,
@@ -1360,4 +1360,146 @@ async fn stream_and_list_have_their_own_buckets() {
 
     let reply = common::get(&test, "/api/music/1", &token).await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND, "a full list bucket stopped playback -> {} ({})", reply.status, reply.body);
+}
+
+async fn upload_song(test: &common::Test, token: &str, name: &str) -> i64 {
+    let reply = common::upload(test, token, "file", name, &common::tiny_wav()).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "upload {name} -> {} ({})", reply.status, reply.body);
+    common::json(&reply.body)["id"].as_i64().expect("song id")
+}
+
+#[tokio::test]
+async fn search_is_server_side_escaped_and_paginated() {
+    let test = common::setup().await;
+    let token = common::token(&test, "lukas", "valid-password").await;
+    for name in ["alpha.wav", "beta.wav", "gamma.wav", "100%.wav"] {
+        upload_song(&test, &token, name).await;
+    }
+
+    let reply = common::get(&test, "/api/music/search?q=ALPHA", &token).await;
+    assert_eq!(reply.status, StatusCode::OK, "search -> {} ({})", reply.status, reply.body);
+    let result = common::json(&reply.body);
+    assert_eq!(result["total"].as_i64(), Some(1), "case-insensitive search: {result}");
+    assert_eq!(result["items"][0]["title"].as_str(), Some("alpha.wav"));
+
+    // A percent in the query is data, not a wildcard that matches every song.
+    let reply = common::get(&test, "/api/music/search?q=%25", &token).await;
+    assert_eq!(reply.status, StatusCode::OK, "escaped search -> {} ({})", reply.status, reply.body);
+    let result = common::json(&reply.body);
+    assert_eq!(result["total"].as_i64(), Some(1), "percent was not escaped: {result}");
+    assert_eq!(result["items"][0]["title"].as_str(), Some("100%.wav"));
+
+    let reply = common::get(&test, "/api/music/search?q=.wav&limit=2&offset=1", &token).await;
+    assert_eq!(reply.status, StatusCode::OK, "page -> {} ({})", reply.status, reply.body);
+    let result = common::json(&reply.body);
+    assert_eq!(result["total"].as_i64(), Some(4));
+    assert_eq!(result["limit"].as_i64(), Some(2));
+    assert_eq!(result["offset"].as_i64(), Some(1));
+    assert_eq!(result["items"].as_array().expect("items").len(), 2);
+
+    let reply = common::get(&test, "/api/music/search?q=.wav&offset=99", &token).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let result = common::json(&reply.body);
+    assert_eq!(result["total"].as_i64(), Some(4));
+    assert!(result["items"].as_array().expect("items").is_empty(), "offset past total returned rows");
+
+    for path in ["/api/music/search?q=_", "/api/music/search?q=%5C"] {
+        let reply = common::get(&test, path, &token).await;
+        assert_eq!(reply.status, StatusCode::OK, "literal wildcard search -> {} ({})", reply.status, reply.body);
+        assert_eq!(common::json(&reply.body)["total"].as_i64(), Some(0), "wildcard was not literal: {path}");
+    }
+
+    for path in [
+        "/api/music/search?q=",
+        "/api/music/search?q=alpha&limit=0",
+        "/api/music/search?q=alpha&limit=101",
+        "/api/music/search?q=alpha&offset=-1",
+    ] {
+        let reply = common::get(&test, path, &token).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{path} -> {} ({})", reply.status, reply.body);
+    }
+    let reply = common::get(&test, "/api/music/search?q=alpha", "").await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "anonymous search -> {} ({})", reply.status, reply.body);
+}
+
+#[tokio::test]
+async fn library_changes_enforce_permissions_and_clean_references() {
+    let test = common::setup().await;
+    let lukas = common::token(&test, "lukas", "valid-password").await;
+    let nina = common::token(&test, "nina", "valid-password").await;
+    let first = upload_song(&test, &lukas, "first.wav").await;
+    let second = upload_song(&test, &nina, "second.wav").await;
+
+    let reply = common::patch(&test, &format!("/api/music/{first}"), r#"{"title":"no"}"#, &nina).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "other uploader edit -> {} ({})", reply.status, reply.body);
+    let reply = common::delete(&test, &format!("/api/music/{first}"), &nina).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "other uploader delete -> {} ({})", reply.status, reply.body);
+
+    // The first account is an administrator and may manage another user's song.
+    let reply = common::patch(
+        &test,
+        &format!("/api/music/{second}"),
+        r#"{"title":"Renamed","artist":"Artist","album":"Album","genre":"Genre","year":2024}"#,
+        &lukas,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "admin edit -> {} ({})", reply.status, reply.body);
+    let updated = common::json(&reply.body);
+    assert_eq!(updated["title"].as_str(), Some("Renamed"));
+    assert_eq!(updated["artist"].as_str(), Some("Artist"));
+    assert_eq!(updated["year"].as_i64(), Some(2024));
+    let reply = common::patch(&test, &format!("/api/music/{second}"), r#"{"title":""}"#, &lukas).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "empty title -> {} ({})", reply.status, reply.body);
+
+    // Put both songs in a playlist and the queue, then remove the first one. The remaining
+    // references must be renumbered instead of leaving position 2 behind.
+    let reply = common::post(&test, "/api/playlists", r#"{"name":"Cleanup"}"#, &lukas).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "playlist -> {} ({})", reply.status, reply.body);
+    let playlist = common::json(&reply.body)["id"].as_i64().expect("playlist id");
+    for id in [first, second] {
+        let reply = common::post(
+            &test,
+            &format!("/api/playlists/{playlist}/songs"),
+            &format!(r#"{{"track_id":{id}}}"#),
+            &lukas,
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "add song -> {} ({})", reply.status, reply.body);
+    }
+    let reply = common::post(&test, "/api/queue", r#"{"source":"library"}"#, &lukas).await;
+    assert_eq!(reply.status, StatusCode::OK, "fill queue -> {} ({})", reply.status, reply.body);
+    let reply = common::put(
+        &test,
+        &format!("/api/playback/progress/{first}"),
+        r#"{"position_ms":10}"#,
+        &lukas,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "save progress -> {} ({})", reply.status, reply.body);
+    let first_name = common::run(&test, move |conn| music::get_by_id(conn, first)).await.stored_name;
+
+    let reply = common::delete(&test, &format!("/api/music/{first}"), &lukas).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "delete -> {} ({})", reply.status, reply.body);
+    assert!(!test.library.join(first_name).exists(), "the stored file was not removed");
+    assert_eq!(common::count(&test, "playback_progress").await, 0);
+    let reply = common::get(&test, &format!("/api/playlists/{playlist}"), &lukas).await;
+    let detail = common::json(&reply.body);
+    assert_eq!(detail["songs"].as_array().expect("songs").len(), 1, "playlist cleanup: {detail}");
+    assert_eq!(detail["songs"][0]["position"].as_i64(), Some(1));
+    assert_eq!(detail["songs"][0]["track_id"].as_i64(), Some(second));
+    let reply = common::get(&test, "/api/queue", &lukas).await;
+    let queue = common::json(&reply.body);
+    assert_eq!(queue.as_array().expect("queue").len(), 1, "queue cleanup: {queue}");
+    assert_eq!(queue[0]["position"].as_i64(), Some(1));
+    assert_eq!(queue[0]["track_id"].as_i64(), Some(second));
+}
+
+#[tokio::test]
+async fn an_admin_can_delete_another_users_song() {
+    let test = common::setup().await;
+    let admin = common::token(&test, "lukas", "valid-password").await;
+    let ordinary = common::token(&test, "nina", "valid-password").await;
+    let id = upload_song(&test, &ordinary, "owned-by-nina.wav").await;
+    let reply = common::delete(&test, &format!("/api/music/{id}"), &admin).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "admin delete -> {} ({})", reply.status, reply.body);
 }

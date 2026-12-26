@@ -408,6 +408,10 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: 'Konto',
             offset: const Offset(0, 44),
             onSelected: (value) {
+              if (value == 'admin') {
+                context.go('/admin');
+                return;
+              }
               if (value == 'settings') {
                 context.go('/settings');
                 return;
@@ -445,6 +449,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const PopupMenuDivider(),
+              // Only an admin sees the administration entry; the page itself also
+              // checks the role, so a direct address is not an admin's page by accident.
+              if (_user?.isAdmin == true)
+                const PopupMenuItem(value: 'admin', child: Text('Administration')),
               const PopupMenuItem(
                 value: 'settings',
                 child: Text('Einstellungen'),

@@ -82,9 +82,22 @@ export function createApi(getSession) {
   return {
     request,
     me: () => request("/api/session"),
+    refreshStreamToken: (streamToken) => request("/api/session/stream-token", { method: "POST", body: { stream_token: streamToken } }),
     login: (username, password) => request("/api/login", { method: "POST", body: { username, password }, auth: false }),
     register: (username, password) => request("/api/register", { method: "POST", body: { username, password }, auth: false }),
     tracks: () => request("/api/music"),
+    searchTracks: (query, { limit = 100, offset = 0 } = {}) => request(
+      `/api/music/search?q=${encodeURIComponent(query)}&limit=${limit}&offset=${offset}`,
+    ),
+    updateTrack: (id, changes) => request(`/api/music/${id}`, { method: "PATCH", body: changes }),
+    deleteTrack: (id) => request(`/api/music/${id}`, { method: "DELETE" }),
+    adminUsers: () => request("/api/admin/users"),
+    setUserRole: (id, role) => request(`/api/admin/users/${id}`, { method: "PATCH", body: { role } }),
+    playbackProgress: (trackId) => request(`/api/playback/progress/${trackId}`),
+    savePlaybackProgress: (trackId, positionMs) => request(`/api/playback/progress/${trackId}`, {
+      method: "PUT",
+      body: { position_ms: positionMs },
+    }),
     upload,
     playlists: () => request("/api/playlists"),
     playlist: (id) => request(`/api/playlists/${id}`),

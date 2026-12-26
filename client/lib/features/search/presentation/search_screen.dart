@@ -25,9 +25,11 @@ import '../../playlists/domain/playlist.dart';
 /// The search page: the same field the start page has, but it searches both the server library
 /// and the songs on this device, so one answer is one list of playable rows.
 ///
-/// There is no search endpoint (api-docs.md, Upcoming), so this reads the library once and
-/// filters what it got. A page that searches a library that changes under it would need the
-/// endpoint; until then the shortcut is the same one the library page uses.
+/// With a server the songs come from GET /api/music/search (a bounded page), while the
+/// album and artist sections keep their counts from the whole library this page loaded.
+/// Until the first server search has answered — or when it fails, e.g. against a server
+/// without the endpoint — the loaded library is filtered locally, which is the behavior
+/// the page had before the endpoint existed.
 class SearchScreen extends StatefulWidget {
   const SearchScreen({
     super.key,
@@ -67,6 +69,18 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _loading = false;
   bool _busy = false;
 
+  // The server search is debounced: the library bucket allows 10 requests per IP and
+  // refills one every 12 s, so one request per keystroke would rate-limit a fast typist.
+  // Until the first search has answered, the results come from the loaded library filtered
+  // locally; a failed search keeps that fallback instead of showing an error for a query.
+  Timer? _debounce;
+  List<Track> _serverResults = [];
+  bool _serverSearchReady = false;
+  bool _serverSearchFailed = false;
+  // Answers can arrive out of order when a query changes while a search is running;
+  // only the newest generation may update the list.
+  int _searchGeneration = 0;
+
   /// A long answer shows its first few songs, then the albums and artists. The rest is one
   /// tap away; pushing those sections below 200 rows would hide them.
   bool _showAllSongs = false;
@@ -84,6 +98,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _changes?.cancel();
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -128,15 +143,65 @@ class _SearchScreenState extends State<SearchScreen> {
     for (final track in _local.tracks) track.toTrack(),
   ];
 
+  bool _matches(Track track, String query) =>
+      track.title.toLowerCase().contains(query) ||
+      track.artist.toLowerCase().contains(query) ||
+      track.album.toLowerCase().contains(query);
+
+  /// The server search for the current query, after a short pause so a fast typist does
+  /// not spend the library rate-limit bucket on every keystroke. Local mode has no
+  /// server, so there is nothing to ask.
+  void _scheduleServerSearch() {
+    _debounce?.cancel();
+    _searchGeneration += 1;
+    if (_settings.localMode) return;
+    final query = _search.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _serverResults = [];
+        _serverSearchReady = false;
+      });
+      return;
+    }
+    _serverResults = [];
+    _serverSearchReady = false;
+    _serverSearchFailed = false;
+    _debounce = Timer(const Duration(milliseconds: 350), () => _runServerSearch(query));
+  }
+
+  Future<void> _runServerSearch(String query) async {
+    final generation = _searchGeneration;
+    try {
+      // A large page: the list shows up to eight songs and then "alle anzeigen", so the
+      // page size should not cut a normal result list short.
+      final page = await widget.library.search(query, limit: 100);
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() {
+        _serverResults = page.items;
+        _serverSearchReady = true;
+        _serverSearchFailed = false;
+      });
+    } on LibraryException {
+      // The loaded library is still filtered locally, so a search that fails (an older
+      // server, a rate limit) costs the page its server side and not its results.
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _serverSearchFailed = true);
+    }
+  }
+
   List<Track> _results() {
     final query = _search.text.trim().toLowerCase();
     if (query.isEmpty) return const [];
+    // Before the first server search has answered — and when it failed — the library
+    // this page loaded is filtered locally, which is what the page did before the
+    // search endpoint existed.
+    if (_settings.localMode || !_serverSearchReady || _serverSearchFailed) {
+      return [for (final track in _all) if (_matches(track, query)) track];
+    }
     return [
-      for (final track in _all)
-        if (track.title.toLowerCase().contains(query) ||
-            track.artist.toLowerCase().contains(query) ||
-            track.album.toLowerCase().contains(query))
-          track,
+      ..._serverResults,
+      for (final track in _local.tracks)
+        if (_matches(track.toTrack(), query)) track.toTrack(),
     ];
   }
 
@@ -269,7 +334,10 @@ class _SearchScreenState extends State<SearchScreen> {
                       controller: _search,
                       autofocus: true,
                       textInputAction: TextInputAction.search,
-                      onChanged: (_) => setState(() => _showAllSongs = false),
+                      onChanged: (_) {
+                        setState(() => _showAllSongs = false);
+                        _scheduleServerSearch();
+                      },
                       onSubmitted: (_) {
                         final results = _results();
                         if (results.isNotEmpty) _play(results.first);

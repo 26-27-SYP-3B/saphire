@@ -35,6 +35,12 @@ const state = {
   },
   searchQuery: "",
   searchShowAll: false,
+  searchRemote: [],
+  searchReady: false,
+  searchFailed: false,
+  searchGeneration: 0,
+  searchTimer: null,
+  adminUsers: [],
   route: "home",
   playlistId: null,
   playlistDetail: null,
@@ -84,6 +90,9 @@ let queueGeneration = 0;
 // A read must not apply while a remove/clear write is in flight, or the same row could be
 // taken out twice after a refresh that already saw the delete.
 let queueWrites = 0;
+let progressGeneration = 0;
+let progressRestorePending = false;
+let lastProgressSave = 0;
 const audio = new Audio();
 audio.preload = "metadata";
 audio.volume = state.volume;
@@ -133,13 +142,29 @@ function boot() {
 }
 
 async function restoreSession() {
+  const token = state.session?.token;
   state.authChecking = true;
   state.authError = "";
   showAuth();
   try {
-    state.user = await api.me();
+    const user = await api.me();
+    if (state.session?.token !== token) return;
+    state.user = user;
+    let refreshWarning = "";
+    try {
+      const refreshed = await api.refreshStreamToken(state.session?.streamToken || "");
+      if (state.session?.token !== token) return;
+      state.session.streamToken = refreshed.stream_token;
+      state.session.expiresAt = Number(refreshed.expires_at || state.session.expiresAt);
+      saveSession(state.session);
+    } catch (refreshError) {
+      if (refreshError.status === 401) throw refreshError;
+      // A valid session is still useful when only the optional stream-token refresh fails.
+      refreshWarning = refreshError.message;
+    }
     state.authChecking = false;
     showApp();
+    if (refreshWarning) ui.toast(refreshWarning, { tone: "error" });
     await loadData();
     applyRoute({ initial: true });
   } catch (error) {
@@ -280,6 +305,13 @@ function logout(message = "", { resetRoute = false } = {}) {
   playbackGeneration += 1;
   playlistGeneration += 1;
   sessionGeneration += 1;
+  state.searchGeneration += 1;
+  if (state.searchTimer) clearTimeout(state.searchTimer);
+  state.searchRemote = [];
+  state.searchReady = false;
+  state.searchFailed = false;
+  state.adminUsers = [];
+  progressGeneration += 1;
   queueGeneration += 1;
   fillGeneration += 1;
   saveSession(null);
@@ -710,7 +742,7 @@ function activeFilterCount() {
   return Object.values(state.library.filters).reduce((sum, values) => sum + values.length, 0);
 }
 
-function searchResults() {
+function localSearchResults() {
   const query = state.searchQuery.trim().toLowerCase();
   if (!query) return [];
   return state.tracks.filter((track) => (
@@ -718,6 +750,44 @@ function searchResults() {
     (track.artist || "").toLowerCase().includes(query) ||
     (track.album || "").toLowerCase().includes(query)
   ));
+}
+
+function searchResults() {
+  const query = state.searchQuery.trim().toLowerCase();
+  if (!query) return [];
+  if (state.searchReady && !state.searchFailed && state.searchQuery.trim().toLowerCase() === query) {
+    return state.searchRemote;
+  }
+  return localSearchResults();
+}
+
+function scheduleServerSearch() {
+  state.searchGeneration += 1;
+  const generation = state.searchGeneration;
+  if (state.searchTimer) clearTimeout(state.searchTimer);
+  state.searchRemote = [];
+  state.searchReady = false;
+  state.searchFailed = false;
+  const query = state.searchQuery.trim();
+  if (!query) {
+    renderSearchOnly();
+    return;
+  }
+  state.searchTimer = setTimeout(async () => {
+    try {
+      const result = await api.searchTracks(query);
+      if (generation !== state.searchGeneration || query !== state.searchQuery.trim()) return;
+      state.searchRemote = Array.isArray(result?.items) ? result.items : [];
+      state.searchReady = true;
+      state.searchFailed = false;
+    } catch (_) {
+      if (generation !== state.searchGeneration) return;
+      // The loaded library remains a fallback for older servers and rate limits.
+      state.searchFailed = true;
+      state.searchReady = false;
+    }
+    renderSearchOnly();
+  }, 350);
 }
 
 function searchAlbums(results) {
@@ -794,6 +864,38 @@ function withManual(entry) {
    Playback
    ====================================================================== */
 
+async function restorePlaybackProgress(trackId) {
+  const generation = ++progressGeneration;
+  progressRestorePending = true;
+  try {
+    const progress = await api.playbackProgress(trackId);
+    if (generation !== progressGeneration || state.audioTrackId !== trackId) return;
+    const apply = () => {
+      if (generation !== progressGeneration || state.audioTrackId !== trackId) return;
+      const target = Math.max(0, Number(progress.position_ms || 0) / 1000);
+      if (target > 0 && (!Number.isFinite(audio.duration) || target < audio.duration)) {
+        try { audio.currentTime = target; } catch (_) {}
+      }
+      progressRestorePending = false;
+    };
+    if (audio.readyState >= 1) apply();
+    else audio.addEventListener("loadedmetadata", apply, { once: true });
+  } catch (_) {
+    // Progress is an enhancement; a failed restore must not prevent playback.
+    if (generation === progressGeneration) progressRestorePending = false;
+  }
+}
+
+function savePlaybackProgress(force = false) {
+  const trackId = state.audioTrackId;
+  if (!trackId || !state.session || progressRestorePending) return;
+  const now = Date.now();
+  if (!force && now - lastProgressSave < 5000) return;
+  lastProgressSave = now;
+  const positionMs = Math.max(0, Math.round((audio.currentTime || 0) * 1000));
+  api.savePlaybackProgress(trackId, positionMs).catch(() => {});
+}
+
 async function playCurrent() {
   const entry = currentEntry();
   if (!entry || !state.session || !state.user) {
@@ -807,6 +909,8 @@ async function playCurrent() {
     state.audioTrackId = entry.track_id;
     audio.src = api.streamUrl(entry.track_id);
     audio.load();
+    lastProgressSave = 0;
+    restorePlaybackProgress(entry.track_id);
   }
   try {
     await audio.play();
@@ -827,6 +931,8 @@ async function playCurrent() {
 }
 
 function stopAudio() {
+  progressGeneration += 1;
+  progressRestorePending = false;
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
@@ -1428,6 +1534,7 @@ audio.addEventListener("play", () => {
   renderFullPlayerIfOpen();
 });
 audio.addEventListener("pause", () => {
+  savePlaybackProgress(true);
   state.playing = false;
   renderPlayer();
   renderFullPlayerIfOpen();
@@ -1436,12 +1543,14 @@ audio.addEventListener("timeupdate", () => {
   state.position = audio.currentTime || 0;
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
   updateProgressUI();
+  savePlaybackProgress();
 });
 audio.addEventListener("loadedmetadata", () => {
   if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
   updateProgressUI();
 });
 audio.addEventListener("ended", () => {
+  savePlaybackProgress(true);
   nextTrack({ automatic: true });
 });
 audio.addEventListener("error", () => {
@@ -1795,6 +1904,7 @@ async function handleAction(action, element, event) {
       return;
     case "clear-search":
       state.searchQuery = "";
+      scheduleServerSearch();
       syncSearchField();
       if (state.route === "search") renderSearchOnly();
       document.getElementById("global-search")?.focus();
@@ -1848,6 +1958,23 @@ async function handleAction(action, element, event) {
       openTrackMenu(track, rect.left, rect.bottom + 6);
       return;
     }
+    case "edit-track":
+      closePopover();
+      openTrackEditor(Number(element.dataset.id));
+      return;
+    case "delete-track":
+      closePopover();
+      await removeTrack(Number(element.dataset.id));
+      return;
+    case "save-track":
+      await saveTrackChanges(Number(element.dataset.id));
+      return;
+    case "open-admin":
+      await openAdmin();
+      return;
+    case "toggle-user-role":
+      await toggleUserRole(Number(element.dataset.id));
+      return;
     case "menu-queue":
       closePopover();
       await appendToQueue(Number(element.dataset.id));
@@ -1977,11 +2104,18 @@ async function handleAction(action, element, event) {
   }
 }
 
+function canManageTrack(track) {
+  return state.user?.role === "admin" || track.uploaded_by === state.user?.username;
+}
+
 function openTrackMenu(track, x, y) {
   const album = (track.album || "").trim();
   openPopover(`
     <button data-action="menu-queue" data-id="${track.id}">${icon("queue", "sm")} Zur Warteschlange hinzufügen</button>
     <button data-action="menu-playlist" data-id="${track.id}">${icon("playlist", "sm")} Zur Playlist hinzufügen</button>
+    ${canManageTrack(track) ? `<hr>
+      <button data-action="edit-track" data-id="${track.id}">${icon("settings", "sm")} Metadaten bearbeiten</button>
+      <button class="danger" data-action="delete-track" data-id="${track.id}">${icon("trash", "sm")} Song löschen</button>` : ""}
     ${album ? `<hr><button data-action="menu-album" data-name="${ui.esc(album)}">${icon("disc", "sm")} Album öffnen</button>` : ""}`,
   x, y);
 }
@@ -2267,6 +2401,88 @@ function closePopover() {
    Dialogs
    ====================================================================== */
 
+function openTrackEditor(id) {
+  const track = trackById(id);
+  if (!track || !canManageTrack(track)) return;
+  const field = (name, label, value, type = "text") => `
+    <label class="field"><span>${ui.esc(label)}</span>
+      <input id="track-${name}" type="${type}" value="${ui.esc(value)}" ${type === "number" ? 'min="0" max="9999"' : "maxlength=\"200\""}>
+    </label>`;
+  ui.openDialog({
+    title: "Metadaten bearbeiten",
+    body: `<div style="display:grid;gap:12px">
+      ${field("title", "Titel", track.title)}
+      ${field("artist", "Interpret", track.artist || "")}
+      ${field("album", "Album", track.album || "")}
+      ${field("genre", "Genre", track.genre || "")}
+      ${field("year", "Jahr", track.year || 0, "number")}
+    </div>`,
+    actions: `<button class="btn" data-dialog-close>Abbrechen</button>
+      <button class="btn btn-primary" data-action="save-track" data-id="${id}">Speichern</button>`,
+  });
+}
+
+async function saveTrackChanges(id) {
+  const changes = {
+    title: document.getElementById("track-title")?.value.trim() || "",
+    artist: document.getElementById("track-artist")?.value || "",
+    album: document.getElementById("track-album")?.value || "",
+    genre: document.getElementById("track-genre")?.value || "",
+    year: Number(document.getElementById("track-year")?.value || 0),
+  };
+  if (!changes.title) throw new ApiError("Der Titel darf nicht leer sein.");
+  const updated = await api.updateTrack(id, changes);
+  state.tracks = state.tracks.map((track) => track.id === id ? updated : track);
+  ui.closeDialog();
+  renderAll();
+  ui.toast("Metadaten gespeichert.");
+}
+
+async function removeTrack(id) {
+  const track = trackById(id);
+  if (!track || !canManageTrack(track)) return;
+  const confirmed = await ui.confirmDialog({
+    title: "Song löschen?",
+    message: `„${track.title}“ wird aus der Bibliothek, Playlists und Warteschlangen entfernt.`,
+    confirmLabel: "Löschen",
+  });
+  if (!confirmed) return;
+  await api.deleteTrack(id);
+  await loadData();
+  ui.toast("Song gelöscht.");
+}
+
+async function openAdmin() {
+  if (state.user?.role !== "admin") {
+    ui.toast("Diese Seite ist nur für Administratoren.", { tone: "error" });
+    return;
+  }
+  const dialog = ui.openDialog({ title: "Administration", body: "<p>Konten werden geladen …</p>" });
+  try {
+    const users = await api.adminUsers();
+    if (!dialog?.open) return;
+    state.adminUsers = users;
+    const body = dialog.querySelector(".modal-body");
+    if (body) body.innerHTML = views.adminHTML(app);
+  } catch (error) {
+    if (dialog?.open) {
+      const body = dialog.querySelector(".modal-body");
+      if (body) body.innerHTML = `<p class="error">${ui.esc(error.message)}</p>`;
+    }
+  }
+}
+
+async function toggleUserRole(id) {
+  const user = state.adminUsers.find((entry) => entry.id === id);
+  if (!user) return;
+  const role = user.role === "admin" ? "user" : "admin";
+  const updated = await api.setUserRole(id, role);
+  state.adminUsers = state.adminUsers.map((entry) => entry.id === id ? updated : entry);
+  const dialog = document.getElementById("dialog");
+  const body = dialog?.querySelector(".modal-body");
+  if (body) body.innerHTML = views.adminHTML(app);
+}
+
 function openAccount() {
   const dialog = ui.openDialog({
     title: "Konto",
@@ -2323,6 +2539,7 @@ function bindStaticEvents() {
       state.searchQuery = target.value;
       state.searchShowAll = false;
       updateSearchClearButton();
+      scheduleServerSearch();
       if (state.route !== "search") {
         navigate("#/search");
       } else {
@@ -2596,7 +2813,7 @@ function saveSession(session) {
 function loadSession() {
   try {
     const parsed = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
-    if (!parsed || !parsed.token || !parsed.streamToken) return null;
+    if (!parsed || !parsed.token) return null;
     if (parsed.expiresAt && parsed.expiresAt * 1000 <= Date.now()) {
       localStorage.removeItem(SESSION_KEY);
       return null;
